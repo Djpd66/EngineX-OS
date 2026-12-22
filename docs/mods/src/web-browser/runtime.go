@@ -67,7 +67,7 @@ func runtimeInstalled(dir string) (bool, string) {
 	if m.Packages < len(runtimePackages) {
 		return false, ""
 	}
-	if _, err := os.Stat(m.ChromiumBinary); err != nil {
+	if _, err := findChromiumBinary(runtimeRoot(dir)); err != nil {
 		return false, ""
 	}
 	return true, m.Version
@@ -340,6 +340,7 @@ func findLoader(root string) string {
 
 func libraryPath(root string) string {
 	parts := []string{
+		filepath.Join(root, "usr/lib/chromium"),
 		filepath.Join(root, "usr/lib/arm-linux-gnueabihf"),
 		filepath.Join(root, "usr/lib/arm-linux-gnueabihf/pulseaudio"),
 		filepath.Join(root, "usr/lib/pulseaudio"),
@@ -365,8 +366,13 @@ func writeFontsConf(dir string) {
 	if err := os.MkdirAll(confDir, 0o755); err != nil {
 		return
 	}
+	for _, d := range []string{filepath.Join(runtimeDir(dir), "etc"), confDir} {
+		_ = os.Chmod(d, 0o755)
+	}
 	cacheDir := filepath.Join(dir, "cache", "fontconfig")
 	_ = os.MkdirAll(cacheDir, 0o755)
+	_ = os.Chmod(filepath.Join(dir, "cache"), 0o755)
+	_ = os.Chmod(cacheDir, 0o755)
 	conf := fmt.Sprintf(`<?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
 <fontconfig>
@@ -374,7 +380,10 @@ func writeFontsConf(dir string) {
   <cachedir>%s</cachedir>
 </fontconfig>
 `, fontDir, cacheDir)
-	_ = os.WriteFile(filepath.Join(confDir, "fonts.conf"), []byte(conf), 0o644)
+	confPath := filepath.Join(confDir, "fonts.conf")
+	if err := os.WriteFile(confPath, []byte(conf), 0o644); err == nil {
+		_ = os.Chmod(confPath, 0o644)
+	}
 }
 
 func extractDeb(debPath, root string) error {
@@ -516,7 +525,23 @@ func copyFileForLink(src, dst string) error {
 // fixRuntimePermissions makes the extracted runtime traversable and readable by
 // the unprivileged Chromium user even when the helper ran with a restrictive
 // umask (e.g. 077 left directories at 0700 owned by root).
+func ensureTraversable(path string) {
+	for p := filepath.Clean(path); ; p = filepath.Dir(p) {
+		if st, err := os.Stat(p); err == nil && st.IsDir() {
+			mode := st.Mode().Perm()
+			if mode&0o011 != 0o011 {
+				_ = os.Chmod(p, mode|0o011)
+			}
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			break
+		}
+	}
+}
+
 func fixRuntimePermissions(dir string) {
+	ensureTraversable(dir)
 	_ = os.Chmod(dir, 0o711)
 	for _, d := range []string{runtimeDir(dir), runtimeRoot(dir)} {
 		_ = os.Chmod(d, 0o755)
