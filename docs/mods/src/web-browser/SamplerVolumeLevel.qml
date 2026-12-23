@@ -17,11 +17,11 @@ Item {
     property string readerUrl: ""
     property string addressText: ""
     property string lastTabKey: ""
-    property bool windowMaximized: true
+    property bool windowMaximized: false
     property real windowX: 0
     property real windowY: 0
-    property real windowW: 1050
-    property real windowH: 673
+    property real windowW: 1080
+    property real windowH: 722
     property string loadingTarget: ""
     property int lastFrameSeq: 0
     property bool frameLoading: false
@@ -98,14 +98,14 @@ Item {
         if (v.install && v.install.installing) {
             root.tileDetail = "Installing NetGlide " + Math.round((v.install.downloaded / Math.max(1, v.install.totalBytes)) * 100) + "%"
         } else if (v.running) {
-            var eng = v.engine === "chromium" ? "NetGlide" : "Reader"
+            var eng = "NetGlide"
             root.tileDetail = (v.minimized ? "Minimized" : "Running") + " · " + eng
         } else if (v.minimized) {
             root.tileDetail = "▣ Minimized · tap to restore"
         } else if (v.error && v.error.length > 0) {
             root.tileDetail = "Error · tap to open"
         } else {
-            root.tileDetail = v.runtimeInstalled ? "Tap to open" : "Tap to open · reader"
+            root.tileDetail = v.runtimeInstalled ? "Tap to open" : "Tap to install NetGlide"
         }
         if (v.pendingDownloads && v.pendingDownloads.length > 0 && !v.downloadDir) {
             root.errorMessage = "Download waiting: open DL and choose a folder on a USB/SD drive"
@@ -209,26 +209,25 @@ Item {
             })
             return
         }
-        root.engineMenuOpen = !root.engineMenuOpen
-        root.pollStatus()
+        root.chooseEngine("chromium")
     }
 
     function chooseEngine(name) {
         root.engineMenuOpen = false
-        if (name === "chromium" && root.state && root.state.runtimeInstalled === false) {
+        if (root.state && root.state.runtimeInstalled === false) {
             root.pendingChromium = true
             root.sendAction("install_runtime", null, function(v, err) {
                 if (err) root.pendingChromium = false
             })
             return
         }
-        root.startEngine(name)
+        root.startEngine("chromium")
     }
 
     function startEngine(name) {
         root.busy = true
         root.engineMenuOpen = false
-        root.sendAction("start", { engine: name }, function(v, err) {
+        root.sendAction("start", { engine: "chromium" }, function(v, err) {
             root.busy = false
             if (err) {
                 root.errorMessage = err
@@ -477,12 +476,12 @@ Item {
         if (root.windowMaximized) {
             var sw = browserPopup.screenW
             var sh = browserPopup.screenH
-            var chromeH = 94
+            var chromeH = 126
             var w = Math.min(Math.max(960, root.windowW), sw - 20)
-            var h = Math.round((w - 2) * 706 / 1280) + chromeH + 2
+            var h = Math.round((w - 2) * 565 / 1024) + chromeH + 2
             if (h > sh - 20) {
                 h = sh - 20
-                w = Math.round((h - chromeH - 2) * 1280 / 706) + 2
+                w = Math.round((h - chromeH - 2) * 1024 / 565) + 2
             }
             root.windowW = w
             root.windowH = h
@@ -906,7 +905,7 @@ Item {
             Rectangle {
                 objectName: "ControlCenter_BrowserEngineMenu"
                 anchors.fill: parent
-                visible: root.engineMenuOpen
+                visible: false
                 radius: 14
                 color: "#0b1118"
                 border.color: "#00c3e3"
@@ -960,6 +959,14 @@ Item {
         background: Rectangle { color: "#08111c" }
 
         onOpened: {
+            if (!root.windowMaximized) {
+                var sw = browserPopup.screenW
+                var sh = browserPopup.screenH
+                if (root.windowW > sw - 20) root.windowW = sw - 20
+                if (root.windowH > sh - 20) root.windowH = sh - 20
+                root.windowX = Math.max(0, Math.round((sw - root.windowW) / 2))
+                root.windowY = Math.max(0, Math.round((sh - root.windowH) / 2))
+            }
             keyboardVisible = false
             downloadsOpen = false
             settingsOpen = false
@@ -991,10 +998,82 @@ Item {
                 clip: true
 
             Rectangle {
-                id: header
+                id: titleBar
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                height: 32
+                color: "#0b1624"
+                border.color: "#22364a"
+                border.width: 1
+
+                MouseArea {
+                    id: titleDragArea
+                    anchors.fill: parent
+                    property real startPX: 0
+                    property real startPY: 0
+                    property real startWX: 0
+                    property real startWY: 0
+                    onPressed: function(m) {
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        startPX = p.x; startPY = p.y
+                        startWX = root.windowX; startWY = root.windowY
+                    }
+                    onPositionChanged: function(m) {
+                        if (!pressed || root.windowMaximized) return
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        var maxX = Math.max(0, browserWindow.parent.width - browserWindow.width)
+                        var maxY = Math.max(0, browserWindow.parent.height - browserWindow.height)
+                        root.windowX = Math.max(0, Math.min(maxX, startWX + p.x - startPX))
+                        root.windowY = Math.max(0, Math.min(maxY, startWY + p.y - startPY))
+                    }
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.right: titleButtons.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: "NetGlide" + (root.addressText ? " — " + root.addressText : "")
+                    color: "#dfe9f5"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                Row {
+                    id: titleButtons
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    Rectangle {
+                        width: 32; height: 24; radius: 4
+                        color: minArea.pressed ? "#22506a" : "#1b2d42"
+                        Text { anchors.centerIn: parent; text: "—"; font.pixelSize: 16; color: "#ffffff" }
+                        MouseArea { id: minArea; anchors.fill: parent; onClicked: browserPopup.close() }
+                    }
+                    Rectangle {
+                        width: 32; height: 24; radius: 4
+                        color: maxArea.pressed ? "#22506a" : "#1b2d42"
+                        Text { anchors.centerIn: parent; text: root.windowMaximized ? "▣" : "□"; font.pixelSize: 15; color: "#ffffff" }
+                        MouseArea { id: maxArea; anchors.fill: parent; onClicked: root.toggleMaximize() }
+                    }
+                    Rectangle {
+                        width: 34; height: 24; radius: 4
+                        color: killArea.pressed ? "#6b1a26" : "#3a1a22"
+                        Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 14; color: "#ffb3bd" }
+                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: header
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: titleBar.bottom
                 height: 54
                 color: "#101c2b"
 
@@ -1145,27 +1224,6 @@ Item {
                         color: kbArea.pressed ? "#22506a" : (root.keyboardVisible ? "#0d5a78" : "#1b2d42")
                         Text { anchors.centerIn: parent; text: "⌨"; font.pixelSize: 20; color: "#ffffff" }
                         MouseArea { id: kbArea; anchors.fill: parent; onClicked: root.keyboardVisible = !root.keyboardVisible }
-                    }
-
-                    Rectangle {
-                        width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: minArea.pressed ? "#22506a" : "#1b2d42"
-                        Text { anchors.centerIn: parent; text: "—"; font.pixelSize: 20; color: "#ffffff" }
-                        MouseArea { id: minArea; anchors.fill: parent; onClicked: browserPopup.close() }
-                    }
-
-                    Rectangle {
-                        width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: maxArea.pressed ? "#22506a" : "#1b2d42"
-                        Text { anchors.centerIn: parent; text: root.windowMaximized ? "▣" : "□"; font.pixelSize: 18; color: "#ffffff" }
-                        MouseArea { id: maxArea; anchors.fill: parent; onClicked: root.toggleMaximize() }
-                    }
-
-                    Rectangle {
-                        width: 44; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: killArea.pressed ? "#6b1a26" : "#3a1a22"
-                        Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 18; color: "#ffb3bd" }
-                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
                     }
                 }
             }
@@ -1321,7 +1379,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: !!(root.state && root.state.running)
+                        visible: false
                         width: 126; height: 32; anchors.verticalCenter: parent.verticalCenter; radius: 6
                         color: switchEngArea.pressed ? "#22506a" : "#122133"
                         border.color: "#22364a"
@@ -2350,9 +2408,10 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: 26; height: 26
-                color: "#00a5c2"
-                opacity: 0.55
+                color: "#0d5a78"
+                opacity: 0.9
                 z: 60
+                Text { anchors.centerIn: parent; text: "◢"; color: "#7ef0ff"; font.pixelSize: 18 }
                 MouseArea {
                     id: resizeGripArea
                     anchors.fill: parent
@@ -2370,12 +2429,12 @@ Item {
                         var p = mapToItem(browserWindow.parent, m.x, m.y)
                         var maxW = browserWindow.parent.width - root.windowX
                         var maxH = browserWindow.parent.height - root.windowY
-                        var chromeH = 94
+                        var chromeH = 126
                         var nw = Math.max(960, Math.min(maxW, startW + p.x - startPX))
-                        var nh = Math.round((nw - 2) * 706 / 1280) + chromeH + 2
+                        var nh = Math.round((nw - 2) * 565 / 1024) + chromeH + 2
                         if (nh > maxH) {
                             nh = maxH
-                            nw = Math.min(maxW, Math.round((nh - chromeH - 2) * 1280 / 706) + 2)
+                            nw = Math.min(maxW, Math.round((nh - chromeH - 2) * 1024 / 565) + 2)
                         }
                         root.windowW = nw
                         root.windowH = nh

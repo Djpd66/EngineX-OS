@@ -17,11 +17,11 @@ Item {
     property string readerUrl: ""
     property string addressText: ""
     property string lastTabKey: ""
-    property bool windowMaximized: true
+    property bool windowMaximized: false
     property real windowX: 0
     property real windowY: 0
-    property real windowW: 1050
-    property real windowH: 673
+    property real windowW: 1080
+    property real windowH: 722
     property string loadingTarget: ""
     property int lastFrameSeq: 0
     property bool frameLoading: false
@@ -105,7 +105,7 @@ Item {
         } else if (v.error && v.error.length > 0) {
             root.tileDetail = "Error · tap to open"
         } else {
-            root.tileDetail = v.runtimeInstalled ? "Tap to open" : "Tap to open · reader"
+            root.tileDetail = v.runtimeInstalled ? "Tap to open" : "Tap to install NetGlide"
         }
         if (v.pendingDownloads && v.pendingDownloads.length > 0 && !v.downloadDir) {
             root.errorMessage = "Download waiting: open DL and choose a folder on a USB/SD drive"
@@ -209,26 +209,25 @@ Item {
             })
             return
         }
-        root.engineMenuOpen = !root.engineMenuOpen
-        root.pollStatus()
+        root.chooseEngine("chromium")
     }
 
     function chooseEngine(name) {
         root.engineMenuOpen = false
-        if (name === "chromium" && root.state && root.state.runtimeInstalled === false) {
+        if (root.state && root.state.runtimeInstalled === false) {
             root.pendingChromium = true
             root.sendAction("install_runtime", null, function(v, err) {
                 if (err) root.pendingChromium = false
             })
             return
         }
-        root.startEngine(name)
+        root.startEngine("chromium")
     }
 
     function startEngine(name) {
         root.busy = true
         root.engineMenuOpen = false
-        root.sendAction("start", { engine: name }, function(v, err) {
+        root.sendAction("start", { engine: "chromium" }, function(v, err) {
             root.busy = false
             if (err) {
                 root.errorMessage = err
@@ -477,12 +476,12 @@ Item {
         if (root.windowMaximized) {
             var sw = browserPopup.screenW
             var sh = browserPopup.screenH
-            var chromeH = 94
+            var chromeH = 126
             var w = Math.min(Math.max(960, root.windowW), sw - 20)
-            var h = Math.round((w - 2) * 706 / 1280) + chromeH + 2
+            var h = Math.round((w - 2) * 565 / 1024) + chromeH + 2
             if (h > sh - 20) {
                 h = sh - 20
-                w = Math.round((h - chromeH - 2) * 1280 / 706) + 2
+                w = Math.round((h - chromeH - 2) * 1024 / 565) + 2
             }
             root.windowW = w
             root.windowH = h
@@ -775,49 +774,38 @@ Item {
         spacing: 24
 
         Rectangle {
-            id: scBtVolTile
-            objectName: "ControlCenter_BluetoothVolume"
+            id: scFaderEchoTile
+            objectName: "ControlCenter_StockFaderEcho"
             width: 256
             height: 104
             radius: 16
-            color: Style.surface03Color
-            readonly property real vol: Planck.bluetooth ? Planck.bluetooth.volume : 0
-            readonly property bool canDec: vol > 0.001
-            readonly property bool canInc: vol < 0.999
-            function scStepVolume(delta) {
-                if (!Planck.bluetooth) return
-                Planck.bluetooth.volume = Math.max(0, Math.min(1, Math.round((vol + delta) * 20) / 20))
+            readonly property bool hasFx: (typeof Config !== "undefined" && Config && Config.audio && Config.audio.fx && Config.audio.fx.hasTransitionFx && !(Config.device && Config.device.hasHardwareFaderFxButtons))
+            readonly property var vfx: (typeof PlanckGUI !== "undefined" && PlanckGUI && PlanckGUI.views) ? (PlanckGUI.views.transitionFx || null) : null
+            readonly property bool faderOn: !!(vfx && vfx.enabled)
+            visible: hasFx
+            color: faderTap.pressed ? "#0f5f78" : (faderOn ? "#153243" : "#222933")
+            border { width: 2; color: faderOn ? "#00c3e3" : "#4b5563" }
+            Column {
+                anchors.centerIn: parent
+                spacing: 6
+                width: parent.width - 20
+                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: "Fader Echo"; font: Style.fontH3; color: "#ffffff" }
+                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: scFaderEchoTile.faderOn ? "On" : "Off"; font.pixelSize: 15; font.bold: true; color: scFaderEchoTile.faderOn ? "#7ef0ff" : "#9ca3af" }
             }
-            Text {
-                x: 14; y: 8; width: scBtVolTile.width - 28
-                elide: Text.ElideRight
-                text: (Math.scI18n ? Math.scI18n.t("Bluetooth Device Volume") : "Bluetooth Device Volume")
-                font: Style.fontH4
-                color: Style.font01Color
-            }
-            Row {
-                x: 12; y: 36; spacing: -1
-                Rectangle {
-                    objectName: "ControlCenter_BluetoothVolume_Dec"
-                    width: 44; height: 56
-                    color: btDecTap.pressed && scBtVolTile.canDec ? "#6a6a6a" : "#4a4a4a"
-                    border { width: 1; color: "#a8a8a8" }
-                    Text { anchors.centerIn: parent; text: "-"; font: Style.fontH3; color: scBtVolTile.canDec ? "#ffffff" : "#707070" }
-                    MouseArea { id: btDecTap; anchors.fill: parent; enabled: scBtVolTile.canDec; onClicked: scBtVolTile.scStepVolume(-0.05) }
-                }
-                Rectangle {
-                    objectName: "ControlCenter_BluetoothVolume_Value"
-                    width: scBtVolTile.width - 24 - 88 + 2
-                    height: 56; z: 1; color: "#353a42"; border { width: 1; color: "#a8a8a8" }
-                    Text { objectName: "ControlCenter_BluetoothVolume_Text"; anchors.centerIn: parent; text: Math.round(scBtVolTile.vol * 100) + "%"; font: Style.fontH3; color: "#ffffff" }
-                }
-                Rectangle {
-                    objectName: "ControlCenter_BluetoothVolume_Inc"
-                    width: 44; height: 56
-                    color: btIncTap.pressed && scBtVolTile.canInc ? "#6a6a6a" : "#4a4a4a"
-                    border { width: 1; color: "#a8a8a8" }
-                    Text { anchors.centerIn: parent; text: "+"; font: Style.fontH3; color: scBtVolTile.canInc ? "#ffffff" : "#707070" }
-                    MouseArea { id: btIncTap; anchors.fill: parent; enabled: scBtVolTile.canInc; onClicked: scBtVolTile.scStepVolume(0.05) }
+            MouseArea {
+                id: faderTap
+                anchors.fill: parent
+                onClicked: {
+                    var v = scFaderEchoTile.vfx
+                    if (!v) return
+                    var on = !v.enabled
+                    try {
+                        if (typeof root !== "undefined" && root && typeof root.scSetTransitionFx === "function") root.scSetTransitionFx(v, on, false)
+                        else v.enabled = on
+                    } catch (e) {
+                        try { v.enabled = on } catch (e2) {}
+                    }
+                    try { if (typeof root !== "undefined" && root && typeof root.scCall === "function") root.scCall("upfaderEcho=" + (on ? "1" : "0")) } catch (e3) {}
                 }
             }
         }
@@ -870,7 +858,7 @@ Item {
             Rectangle {
                 objectName: "ControlCenter_YouTubePlayerEngineMenu"
                 anchors.fill: parent
-                visible: root.engineMenuOpen
+                visible: false
                 radius: 14
                 color: "#0b1118"
                 border.color: "#00c3e3"
@@ -924,6 +912,14 @@ Item {
         background: Rectangle { color: "#08111c" }
 
         onOpened: {
+            if (!root.windowMaximized) {
+                var sw = browserPopup.screenW
+                var sh = browserPopup.screenH
+                if (root.windowW > sw - 20) root.windowW = sw - 20
+                if (root.windowH > sh - 20) root.windowH = sh - 20
+                root.windowX = Math.max(0, Math.round((sw - root.windowW) / 2))
+                root.windowY = Math.max(0, Math.round((sh - root.windowH) / 2))
+            }
             keyboardVisible = false
             downloadsOpen = false
             settingsOpen = false
@@ -955,10 +951,82 @@ Item {
                 clip: true
 
             Rectangle {
-                id: header
+                id: titleBar
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
+                height: 32
+                color: "#0b1624"
+                border.color: "#22364a"
+                border.width: 1
+
+                MouseArea {
+                    id: titleDragArea
+                    anchors.fill: parent
+                    property real startPX: 0
+                    property real startPY: 0
+                    property real startWX: 0
+                    property real startWY: 0
+                    onPressed: function(m) {
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        startPX = p.x; startPY = p.y
+                        startWX = root.windowX; startWY = root.windowY
+                    }
+                    onPositionChanged: function(m) {
+                        if (!pressed || root.windowMaximized) return
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        var maxX = Math.max(0, browserWindow.parent.width - browserWindow.width)
+                        var maxY = Math.max(0, browserWindow.parent.height - browserWindow.height)
+                        root.windowX = Math.max(0, Math.min(maxX, startWX + p.x - startPX))
+                        root.windowY = Math.max(0, Math.min(maxY, startWY + p.y - startPY))
+                    }
+                }
+
+                Text {
+                    anchors.left: parent.left
+                    anchors.leftMargin: 10
+                    anchors.right: titleButtons.left
+                    anchors.rightMargin: 8
+                    anchors.verticalCenter: parent.verticalCenter
+                    elide: Text.ElideRight
+                    text: "YouTube Player" + (root.addressText ? " — " + root.addressText : "")
+                    color: "#dfe9f5"
+                    font.pixelSize: 12
+                    font.bold: true
+                }
+
+                Row {
+                    id: titleButtons
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    Rectangle {
+                        width: 32; height: 24; radius: 4
+                        color: minArea.pressed ? "#22506a" : "#1b2d42"
+                        Text { anchors.centerIn: parent; text: "—"; font.pixelSize: 16; color: "#ffffff" }
+                        MouseArea { id: minArea; anchors.fill: parent; onClicked: browserPopup.close() }
+                    }
+                    Rectangle {
+                        width: 32; height: 24; radius: 4
+                        color: maxArea.pressed ? "#22506a" : "#1b2d42"
+                        Text { anchors.centerIn: parent; text: root.windowMaximized ? "▣" : "□"; font.pixelSize: 15; color: "#ffffff" }
+                        MouseArea { id: maxArea; anchors.fill: parent; onClicked: root.toggleMaximize() }
+                    }
+                    Rectangle {
+                        width: 34; height: 24; radius: 4
+                        color: killArea.pressed ? "#6b1a26" : "#3a1a22"
+                        Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 14; color: "#ffb3bd" }
+                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
+                    }
+                }
+            }
+
+            Rectangle {
+                id: header
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: titleBar.bottom
                 height: 54
                 color: "#101c2b"
 
@@ -1109,27 +1177,6 @@ Item {
                         color: kbArea.pressed ? "#22506a" : (root.keyboardVisible ? "#0d5a78" : "#1b2d42")
                         Text { anchors.centerIn: parent; text: "⌨"; font.pixelSize: 20; color: "#ffffff" }
                         MouseArea { id: kbArea; anchors.fill: parent; onClicked: root.keyboardVisible = !root.keyboardVisible }
-                    }
-
-                    Rectangle {
-                        width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: minArea.pressed ? "#22506a" : "#1b2d42"
-                        Text { anchors.centerIn: parent; text: "—"; font.pixelSize: 20; color: "#ffffff" }
-                        MouseArea { id: minArea; anchors.fill: parent; onClicked: browserPopup.close() }
-                    }
-
-                    Rectangle {
-                        width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: maxArea.pressed ? "#22506a" : "#1b2d42"
-                        Text { anchors.centerIn: parent; text: root.windowMaximized ? "▣" : "□"; font.pixelSize: 18; color: "#ffffff" }
-                        MouseArea { id: maxArea; anchors.fill: parent; onClicked: root.toggleMaximize() }
-                    }
-
-                    Rectangle {
-                        width: 44; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
-                        color: killArea.pressed ? "#6b1a26" : "#3a1a22"
-                        Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 18; color: "#ffb3bd" }
-                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
                     }
                 }
             }
@@ -1285,7 +1332,7 @@ Item {
                     }
 
                     Rectangle {
-                        visible: !!(root.state && root.state.running)
+                        visible: false
                         width: 126; height: 32; anchors.verticalCenter: parent.verticalCenter; radius: 6
                         color: switchEngArea.pressed ? "#22506a" : "#122133"
                         border.color: "#22364a"
@@ -2314,9 +2361,10 @@ Item {
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 width: 26; height: 26
-                color: "#00a5c2"
-                opacity: 0.55
+                color: "#0d5a78"
+                opacity: 0.9
                 z: 60
+                Text { anchors.centerIn: parent; text: "◢"; color: "#7ef0ff"; font.pixelSize: 18 }
                 MouseArea {
                     id: resizeGripArea
                     anchors.fill: parent
@@ -2334,12 +2382,12 @@ Item {
                         var p = mapToItem(browserWindow.parent, m.x, m.y)
                         var maxW = browserWindow.parent.width - root.windowX
                         var maxH = browserWindow.parent.height - root.windowY
-                        var chromeH = 94
+                        var chromeH = 126
                         var nw = Math.max(960, Math.min(maxW, startW + p.x - startPX))
-                        var nh = Math.round((nw - 2) * 706 / 1280) + chromeH + 2
+                        var nh = Math.round((nw - 2) * 565 / 1024) + chromeH + 2
                         if (nh > maxH) {
                             nh = maxH
-                            nw = Math.min(maxW, Math.round((nh - chromeH - 2) * 1280 / 706) + 2)
+                            nw = Math.min(maxW, Math.round((nh - chromeH - 2) * 1024 / 565) + 2)
                         }
                         root.windowW = nw
                         root.windowH = nh
