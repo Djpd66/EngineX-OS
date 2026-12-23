@@ -17,11 +17,24 @@ Item {
     property string readerUrl: ""
     property string addressText: ""
     property string lastTabKey: ""
-    property string frameUrl: ""
-    property int frameTick: 0
-    property int frameInterval: 40
-    property double frameRequestAt: 0
-    property bool framePending: false
+    property bool windowMaximized: true
+    property real windowX: 0
+    property real windowY: 0
+    property real windowW: 1050
+    property real windowH: 673
+    property string loadingTarget: ""
+    property int lastFrameSeq: 0
+    property bool frameLoading: false
+    property bool seqPollActive: false
+    property int framePollGen: 0
+    property string frameUrlA: ""
+    property string frameUrlB: ""
+    property bool frameUsingB: false
+    property real lastMoveSentAt: 0
+    property bool hasPendingMove: false
+    property real pendingMoveX: 0
+    property real pendingMoveY: 0
+    property bool pointerMoved: false
     property bool keyboardVisible: false
     property string keyboardLayout: "lower"
     property string errorMessage: ""
@@ -88,7 +101,7 @@ Item {
             var eng = v.engine === "chromium" ? "NetGlide" : "Reader"
             root.tileDetail = (v.minimized ? "Minimized" : "Running") + " · " + eng
         } else if (v.minimized) {
-            root.tileDetail = "Minimized · tap to restore"
+            root.tileDetail = "▣ Minimized · tap to restore"
         } else if (v.error && v.error.length > 0) {
             root.tileDetail = "Error · tap to open"
         } else {
@@ -176,10 +189,21 @@ Item {
             return
         }
         var running = !!(root.state && root.state.running)
+        if (root.state && root.state.minimized) {
+            busy = true
+            sendAction("show", null, function(v, err) {
+                busy = false
+                if (err) { root.errorMessage = err; return }
+                browserPopup.open()
+                refreshActive()
+            })
+            return
+        }
         if (running) {
             busy = true
             sendAction("show", null, function(v, err) {
                 busy = false
+                if (err) { root.errorMessage = err; return }
                 browserPopup.open()
                 refreshActive()
             })
@@ -229,8 +253,8 @@ Item {
         if (!active) {
             readerHtml = ""
             addressText = ""
-            frameUrl = ""
             lastTabKey = ""
+            resetFrames()
             return
         }
         var key = active.id + "|" + active.url
@@ -264,7 +288,10 @@ Item {
                 })
             }
         } else if (st.engine === "chromium") {
-            lastTabKey = key
+            if (lastTabKey !== key) {
+                lastTabKey = key
+                resetFrames()
+            }
             requestFrame()
         }
     }
@@ -290,7 +317,23 @@ Item {
     }
 
     function sendTap(x, y) {
-        sendInput({ kind: "tap", x: x, y: y })
+        sendInput({ kind: "tap", x: x, y: y, focus: true })
+    }
+
+    function queueTouchMove(x, y) {
+        root.pendingMoveX = x
+        root.pendingMoveY = y
+        root.hasPendingMove = true
+        var now = Date.now()
+        if (now - root.lastMoveSentAt >= 20) root.flushTouchMove()
+        else if (!moveFlushTimer.running) moveFlushTimer.restart()
+    }
+
+    function flushTouchMove() {
+        if (!root.hasPendingMove) return
+        root.hasPendingMove = false
+        root.lastMoveSentAt = Date.now()
+        root.sendInput({ kind: "move", x: root.pendingMoveX, y: root.pendingMoveY })
     }
 
     function addressBackspace() {
@@ -428,6 +471,27 @@ Item {
     function goHome() {
         root.settingsOpen = false
         root.navigate(root.homePage)
+    }
+
+    function toggleMaximize() {
+        if (root.windowMaximized) {
+            var sw = browserPopup.screenW
+            var sh = browserPopup.screenH
+            var chromeH = 94
+            var w = Math.min(Math.max(960, root.windowW), sw - 20)
+            var h = Math.round((w - 2) * 706 / 1280) + chromeH + 2
+            if (h > sh - 20) {
+                h = sh - 20
+                w = Math.round((h - chromeH - 2) * 1280 / 706) + 2
+            }
+            root.windowW = w
+            root.windowH = h
+            root.windowX = Math.max(0, Math.round((sw - w) / 2))
+            root.windowY = Math.max(0, Math.round((sh - h) / 2))
+            root.windowMaximized = false
+        } else {
+            root.windowMaximized = true
+        }
     }
 
     function savePassword() {
@@ -569,6 +633,14 @@ Item {
         root.sendAction("set_site_mode", { siteMode: mode })
     }
 
+    function setAudioMode(mode) {
+        root.sendAction("set_audio_mode", { audioMode: mode }, function() { root.pollStatus() })
+    }
+
+    function setQuality(q) {
+        root.sendAction("set_quality", { quality: q }, function() { root.pollStatus() })
+    }
+
     function runClearData() {
         root.sendAction("clear_browsing_data", {
             history: root.clearHistorySel,
@@ -617,30 +689,83 @@ Item {
         onTriggered: root.beginTextSelection()
     }
 
+    function resetFrames() {
+        root.framePollGen++
+        root.seqPollActive = false
+        root.lastFrameSeq = 0
+        root.frameLoading = false
+        root.loadingTarget = ""
+        root.frameUrlA = ""
+        root.frameUrlB = ""
+        frameA.visible = false
+        frameB.visible = false
+    }
+
     function requestFrame() {
+        root.pollFrameSeq()
+    }
+
+    function pollFrameSeq() {
         var st = root.state
         if (!st || st.engine !== "chromium" || !st.activeTab || !browserPopup.opened || st.minimized) return
-        framePending = true
-        frameRequestAt = Date.now()
-        frameTick++
+        if (root.seqPollActive || root.frameLoading || !root.visible) return
+        var tab = encodeURIComponent(st.activeTab)
+        var gen = root.framePollGen
+        root.seqPollActive = true
+        request("GET", "/frameseq?tab=" + tab + "&since=" + root.lastFrameSeq + "&wait=350", null, function(v, err) {
+            if (gen !== root.framePollGen) return
+            root.seqPollActive = false
+            var st2 = root.state
+            if (!st2 || st2.engine !== "chromium" || !browserPopup.opened || st2.minimized) return
+            if (tab !== encodeURIComponent(st2.activeTab || "")) return
+            if (!err && v && v.seq && v.seq !== root.lastFrameSeq && !root.frameLoading) {
+                root.lastFrameSeq = v.seq
+                root.frameLoading = true
+                var useA = root.frameUsingB
+                root.frameUsingB = !root.frameUsingB
+                root.loadingTarget = useA ? "A" : "B"
+                var url = "http://127.0.0.1:17849/frame?tab=" + tab + "&seq=" + v.seq + "&t=" + Date.now()
+                if (useA) root.frameUrlA = url
+                else root.frameUrlB = url
+            } else if (!err) {
+                root.pollFrameSeq()
+            }
+        })
+    }
+
+    function frameReady(which) {
+        if (root.loadingTarget !== which) return
+        root.loadingTarget = ""
+        root.frameLoading = false
+        if (which === "A") {
+            frameA.visible = true
+            frameB.visible = false
+        } else {
+            frameB.visible = true
+            frameA.visible = false
+        }
+    }
+
+    function frameFailed(which) {
+        if (root.loadingTarget === which) {
+            root.loadingTarget = ""
+            root.frameLoading = false
+        }
     }
 
     Timer {
         id: frameTimer
-        interval: root.frameInterval
+        interval: 25
         repeat: true
         running: browserPopup.opened && root.state && root.state.engine === "chromium" && !root.state.minimized
-        onTriggered: {
-            if (root.framePending && (Date.now() - root.frameRequestAt) < 250) return
-            root.requestFrame()
-        }
+        onTriggered: root.pollFrameSeq()
     }
 
-    onFrameTickChanged: {
-        var st = root.state
-        if (st && st.engine === "chromium" && st.activeTab) {
-            frameUrl = "http://127.0.0.1:17849/frame?tab=" + encodeURIComponent(st.activeTab) + "&t=" + frameTick
-        }
+    Timer {
+        id: moveFlushTimer
+        interval: 20
+        repeat: false
+        onTriggered: root.flushTouchMove()
     }
 
     Row {
@@ -855,12 +980,45 @@ Item {
             anchors.fill: parent
 
             Rectangle {
+                id: browserWindow
+                x: root.windowMaximized ? 0 : root.windowX
+                y: root.windowMaximized ? 0 : root.windowY
+                width: root.windowMaximized ? parent.width : root.windowW
+                height: root.windowMaximized ? parent.height : root.windowH
+                color: "#08111c"
+                border.color: root.windowMaximized ? "#08111c" : "#00a5c2"
+                border.width: root.windowMaximized ? 0 : 2
+                clip: true
+
+            Rectangle {
                 id: header
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 height: 54
                 color: "#101c2b"
+
+                MouseArea {
+                    id: headerDragArea
+                    anchors.fill: parent
+                    property real startPX: 0
+                    property real startPY: 0
+                    property real startWX: 0
+                    property real startWY: 0
+                    onPressed: function(m) {
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        startPX = p.x; startPY = p.y
+                        startWX = root.windowX; startWY = root.windowY
+                    }
+                    onPositionChanged: function(m) {
+                        if (!pressed || root.windowMaximized) return
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        var maxX = Math.max(0, browserWindow.parent.width - browserWindow.width)
+                        var maxY = Math.max(0, browserWindow.parent.height - browserWindow.height)
+                        root.windowX = Math.max(0, Math.min(maxX, startWX + p.x - startPX))
+                        root.windowY = Math.max(0, Math.min(maxY, startWY + p.y - startPY))
+                    }
+                }
 
                 Row {
                     anchors.fill: parent
@@ -918,7 +1076,7 @@ Item {
                     }
 
                     Rectangle {
-                        width: Math.max(220, parent.width - 900)
+                        width: Math.max(220, parent.width - 950)
                         height: 38
                         anchors.verticalCenter: parent.verticalCenter
                         radius: 8
@@ -997,10 +1155,17 @@ Item {
                     }
 
                     Rectangle {
+                        width: 38; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
+                        color: maxArea.pressed ? "#22506a" : "#1b2d42"
+                        Text { anchors.centerIn: parent; text: root.windowMaximized ? "▣" : "□"; font.pixelSize: 18; color: "#ffffff" }
+                        MouseArea { id: maxArea; anchors.fill: parent; onClicked: root.toggleMaximize() }
+                    }
+
+                    Rectangle {
                         width: 44; height: 38; anchors.verticalCenter: parent.verticalCenter; radius: 6
                         color: killArea.pressed ? "#6b1a26" : "#3a1a22"
                         Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 18; color: "#ffb3bd" }
-                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.frameUrl = ""; root.refreshActive() }) }
+                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
                     }
                 }
             }
@@ -1281,7 +1446,7 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: notice.bottom
-                anchors.bottom: keyboardVisible ? keyboardPanel.top : parent.bottom
+                anchors.bottom: parent.bottom
                 clip: true
 
                 Rectangle {
@@ -1346,79 +1511,103 @@ Item {
                     }
                 }
 
-                Image {
-                    id: browserFrame
+                Item {
+                    id: chromiumLayer
                     anchors.fill: parent
                     visible: root.helperOnline && root.state && root.state.running && root.state.engine === "chromium"
-                    fillMode: Image.Stretch
-                    smooth: false
-                    asynchronous: true
-                    cache: false
-                    source: root.frameUrl
-                    onStatusChanged: {
-                        if (status === Image.Ready) {
-                            var latency = Date.now() - root.frameRequestAt
-                            root.framePending = false
-                            if (latency > root.frameInterval * 2) root.frameInterval = Math.min(120, root.frameInterval + 8)
-                            else if (latency < root.frameInterval * 1.1 && root.frameInterval > 33) root.frameInterval = Math.max(33, root.frameInterval - 3)
-                        } else if (status === Image.Error) {
-                            root.framePending = false
-                            root.frameInterval = Math.min(120, root.frameInterval + 10)
-                            root.frameUrl = ""
-                        }
-                    }
-                }
 
-                MouseArea {
-                    id: pageMouse
-                    anchors.fill: parent
-                    visible: browserFrame.visible
-                    preventStealing: true
-                    property bool down: false
-                    onPressed: function(m) {
-                        down = true
-                        root.longPressed = false
-                        root.pulling = false
-                        root.pullStartY = m.y
-                        root.pressScreenX = m.x
-                        root.pressScreenY = m.y
-                        root.pressNormX = m.x / Math.max(1, pageMouse.width)
-                        root.pressNormY = m.y / Math.max(1, pageMouse.height)
-                        longPressTimer.restart()
-                        root.sendInput({ kind: "down", x: m.x / Math.max(1, pageMouse.width), y: m.y / Math.max(1, pageMouse.height) })
+                    Image {
+                        id: frameA
+                        anchors.fill: parent
+                        visible: false
+                        fillMode: Image.Stretch
+                        smooth: false
+                        asynchronous: true
+                        cache: false
+                        source: root.frameUrlA
+                        onStatusChanged: {
+                            if (status === Image.Ready) root.frameReady("A")
+                            else if (status === Image.Error) { root.frameFailed("A"); root.frameUrlA = "" }
+                        }
                     }
-                    onPositionChanged: function(m) {
-                        if (!down) return
-                        if (root.longPressed) return
-                        var ddx = m.x - root.pressScreenX
-                        var ddy = m.y - root.pressScreenY
-                        if (ddx * ddx + ddy * ddy > 225) longPressTimer.stop()
-                        root.sendInput({ kind: "move", x: m.x / Math.max(1, pageMouse.width), y: m.y / Math.max(1, pageMouse.height) })
-                        var dy = m.y - root.pullStartY
-                        if (dy > 90 && dy > 0) root.pulling = true
-                        if (dy < 20) root.pulling = false
+
+                    Image {
+                        id: frameB
+                        anchors.fill: parent
+                        visible: false
+                        fillMode: Image.Stretch
+                        smooth: false
+                        asynchronous: true
+                        cache: false
+                        source: root.frameUrlB
+                        onStatusChanged: {
+                            if (status === Image.Ready) root.frameReady("B")
+                            else if (status === Image.Error) { root.frameFailed("B"); root.frameUrlB = "" }
+                        }
                     }
-                    onReleased: function(m) {
-                        down = false
-                        longPressTimer.stop()
-                        if (root.longPressed) {
+
+                    MouseArea {
+                        id: pageMouse
+                        anchors.fill: parent
+                        preventStealing: true
+                        property bool down: false
+                        onPressed: function(m) {
+                            down = true
                             root.longPressed = false
-                            return
-                        }
-                        root.sendInput({ kind: "up", x: m.x / Math.max(1, pageMouse.width), y: m.y / Math.max(1, pageMouse.height) })
-                        if (root.pulling) {
                             root.pulling = false
-                            root.sendAction("pull_refresh", null, function() { root.readerHtml = ""; root.refreshActive() })
+                            root.pointerMoved = false
+                            root.pullStartY = m.y
+                            root.pressScreenX = m.x
+                            root.pressScreenY = m.y
+                            root.pressNormX = m.x / Math.max(1, pageMouse.width)
+                            root.pressNormY = m.y / Math.max(1, pageMouse.height)
+                            longPressTimer.restart()
+                            root.sendInput({ kind: "down", x: root.pressNormX, y: root.pressNormY })
                         }
-                    }
-                    onCanceled: {
-                        down = false
-                        longPressTimer.stop()
-                        root.longPressed = false
-                    }
-                    onWheel: function(wheel) {
-                        if (wheel.angleDelta.y !== 0) root.sendInput({ kind: "scroll", dy: wheel.angleDelta.y * -0.6 })
-                        wheel.accepted = true
+                        onPositionChanged: function(m) {
+                            if (!down) return
+                            if (root.longPressed) return
+                            var ddx = m.x - root.pressScreenX
+                            var ddy = m.y - root.pressScreenY
+                            if (ddx * ddx + ddy * ddy > 225) {
+                                root.pointerMoved = true
+                                longPressTimer.stop()
+                            }
+                            var nx = m.x / Math.max(1, pageMouse.width)
+                            var ny = m.y / Math.max(1, pageMouse.height)
+                            root.queueTouchMove(nx, ny)
+                            var dy = m.y - root.pullStartY
+                            if (dy > 90 && dy > 0) root.pulling = true
+                            if (dy < 20) root.pulling = false
+                        }
+                        onReleased: function(m) {
+                            down = false
+                            longPressTimer.stop()
+                            moveFlushTimer.stop()
+                            root.hasPendingMove = false
+                            if (root.longPressed) {
+                                root.longPressed = false
+                                return
+                            }
+                            var nx = m.x / Math.max(1, pageMouse.width)
+                            var ny = m.y / Math.max(1, pageMouse.height)
+                            root.sendInput({ kind: "up", x: nx, y: ny, focus: !root.pointerMoved })
+                            if (root.pulling) {
+                                root.pulling = false
+                                root.sendAction("pull_refresh", null, function() { root.readerHtml = ""; root.refreshActive() })
+                            }
+                        }
+                        onCanceled: {
+                            down = false
+                            longPressTimer.stop()
+                            moveFlushTimer.stop()
+                            root.hasPendingMove = false
+                            root.longPressed = false
+                        }
+                        onWheel: function(wheel) {
+                            if (wheel.angleDelta.y !== 0) root.sendInput({ kind: "scroll", dy: wheel.angleDelta.y * -0.6 })
+                            wheel.accepted = true
+                        }
                     }
                 }
             }
@@ -1593,6 +1782,36 @@ Item {
                         text: "Home page: " + root.homePage
                         color: "#8fa6bf"
                         font.pixelSize: 11
+                    }
+                    Row {
+                        spacing: 6
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Audio"; color: "#a9bdd4"; font.pixelSize: 13 }
+                        Repeater {
+                            model: [{ id: "muted", label: "Mute" }, { id: "headphones", label: "Headphones" }, { id: "slip", label: "Slip" }, { id: "mixer", label: "Mixer" }]
+                            delegate: Rectangle {
+                                readonly property bool active: root.state && root.state.settings && root.state.settings.audioMode === modelData.id
+                                width: 96; height: 28; radius: 6
+                                color: active ? "#0d5a78" : "#1b2d42"
+                                border.color: active ? "#00c3e3" : "#22364a"
+                                Text { anchors.centerIn: parent; text: modelData.label; color: "#ffffff"; font.pixelSize: 11 }
+                                MouseArea { anchors.fill: parent; onClicked: root.setAudioMode(modelData.id) }
+                            }
+                        }
+                    }
+                    Row {
+                        spacing: 6
+                        Text { anchors.verticalCenter: parent.verticalCenter; text: "Quality"; color: "#a9bdd4"; font.pixelSize: 11 }
+                        Repeater {
+                            model: [144, 240, 360]
+                            delegate: Rectangle {
+                                readonly property bool active: root.state && root.state.settings && root.state.settings.quality === modelData
+                                width: 64; height: 26; radius: 5
+                                color: active ? "#0d5a78" : "#1b2d42"
+                                border.color: active ? "#00c3e3" : "#22364a"
+                                Text { anchors.centerIn: parent; text: String(modelData) + "p"; color: "#ffffff"; font.pixelSize: 11 }
+                                MouseArea { anchors.fill: parent; onClicked: root.setQuality(modelData) }
+                            }
+                        }
                     }
                     Text {
                         width: parent.width
@@ -2123,6 +2342,46 @@ Item {
                         }
                     }
                 }
+            }
+
+            Rectangle {
+                id: resizeGrip
+                visible: !root.windowMaximized
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                width: 26; height: 26
+                color: "#00a5c2"
+                opacity: 0.55
+                z: 60
+                MouseArea {
+                    id: resizeGripArea
+                    anchors.fill: parent
+                    property real startPX: 0
+                    property real startPY: 0
+                    property real startW: 0
+                    property real startH: 0
+                    onPressed: function(m) {
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        startPX = p.x; startPY = p.y
+                        startW = root.windowW; startH = root.windowH
+                    }
+                    onPositionChanged: function(m) {
+                        if (!pressed || root.windowMaximized) return
+                        var p = mapToItem(browserWindow.parent, m.x, m.y)
+                        var maxW = browserWindow.parent.width - root.windowX
+                        var maxH = browserWindow.parent.height - root.windowY
+                        var chromeH = 94
+                        var nw = Math.max(960, Math.min(maxW, startW + p.x - startPX))
+                        var nh = Math.round((nw - 2) * 706 / 1280) + chromeH + 2
+                        if (nh > maxH) {
+                            nh = maxH
+                            nw = Math.min(maxW, Math.round((nh - chromeH - 2) * 1280 / 706) + 2)
+                        }
+                        root.windowW = nw
+                        root.windowH = nh
+                    }
+                }
+            }
             }
         }
     }

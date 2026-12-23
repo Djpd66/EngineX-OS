@@ -15,6 +15,8 @@ type Settings struct {
 	SavePasswords bool   `json:"savePasswords"`
 	ClearOnExit   bool   `json:"clearOnExit"`
 	SearchEngine  string `json:"searchEngine"`
+	AudioMode     string `json:"audioMode"`
+	Quality       int    `json:"quality"`
 }
 
 type Bookmark struct {
@@ -107,6 +109,8 @@ type ActionRequest struct {
 	SavePasswords bool    `json:"savePasswords,omitempty"`
 	SearchEngine  string  `json:"searchEngine,omitempty"`
 	Engine        string  `json:"engine,omitempty"`
+	AudioMode     string  `json:"audioMode,omitempty"`
+	Quality       int     `json:"quality,omitempty"`
 	X             float64 `json:"x,omitempty"`
 	Y             float64 `json:"y,omitempty"`
 }
@@ -118,13 +122,14 @@ type HistoryEntry struct {
 }
 
 type InputRequest struct {
-	Tab  string  `json:"tab,omitempty"`
-	Kind string  `json:"kind"`
-	X    float64 `json:"x,omitempty"`
-	Y    float64 `json:"y,omitempty"`
-	Text string  `json:"text,omitempty"`
-	Key  string  `json:"key,omitempty"`
-	Dy   float64 `json:"dy,omitempty"`
+	Tab   string  `json:"tab,omitempty"`
+	Kind  string  `json:"kind"`
+	X     float64 `json:"x,omitempty"`
+	Y     float64 `json:"y,omitempty"`
+	Text  string  `json:"text,omitempty"`
+	Key   string  `json:"key,omitempty"`
+	Dy    float64 `json:"dy,omitempty"`
+	Focus bool    `json:"focus,omitempty"`
 }
 
 type ReaderPage struct {

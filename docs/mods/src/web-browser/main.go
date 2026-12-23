@@ -53,6 +53,7 @@ type app struct {
 	pendingSave *pendingSave
 	clipboard   string
 	selection   *SelectionInfo
+	lockFile    *os.File
 	browser     *browser
 }
 
@@ -77,7 +78,7 @@ func newApp(dir string) (*app, error) {
 }
 
 func defaultSettings() Settings {
-	return Settings{Channel: 1, Volume: 70, Muted: false, MaxTabs: maxTabsLimit, SiteMode: "mobile", Zoom: 100, SavePasswords: true, SearchEngine: "google"}
+	return Settings{Channel: 1, Volume: 70, Muted: false, MaxTabs: maxTabsLimit, SiteMode: "mobile", Zoom: 100, SavePasswords: true, SearchEngine: "google", AudioMode: "muted", Quality: 240}
 }
 
 func (a *app) settingsPath() string  { return filepath.Join(a.dir, "settings.json") }
@@ -104,6 +105,12 @@ func (a *app) load() {
 	}
 	if !validSearchEngine(a.settings.SearchEngine) {
 		a.settings.SearchEngine = "google"
+	}
+	if a.settings.AudioMode != "headphones" && a.settings.AudioMode != "slip" && a.settings.AudioMode != "mixer" {
+		a.settings.AudioMode = "muted"
+	}
+	if a.settings.Quality != 144 && a.settings.Quality != 240 && a.settings.Quality != 360 {
+		a.settings.Quality = 240
 	}
 	if err := readJSON(a.bookmarksPath(), &a.bookmarks); err != nil {
 		a.bookmarks = nil
@@ -378,6 +385,25 @@ func (a *app) action(req *ActionRequest) error {
 		a.mu.Unlock()
 		a.saveSettings()
 		return nil
+	case "set_audio_mode":
+		if req.AudioMode != "muted" && req.AudioMode != "headphones" && req.AudioMode != "slip" && req.AudioMode != "mixer" {
+			return errors.New("audioMode must be muted, headphones, slip or mixer")
+		}
+		a.mu.Lock()
+		a.settings.AudioMode = req.AudioMode
+		a.mu.Unlock()
+		a.saveSettings()
+		return nil
+	case "set_quality":
+		if req.Quality != 144 && req.Quality != 240 && req.Quality != 360 {
+			return errors.New("quality must be 144, 240 or 360")
+		}
+		a.mu.Lock()
+		a.settings.Quality = req.Quality
+		a.mu.Unlock()
+		a.saveSettings()
+		a.browser.applySettingsToTabs()
+		return nil
 	case "set_search_engine":
 		if !validSearchEngine(req.SearchEngine) {
 			return errors.New("searchEngine must be google, duckduckgo or bing")
@@ -509,6 +535,58 @@ func (a *app) normalizeInput(raw string, engine string) string {
 	return normalizeInputWith(raw, engine, se)
 }
 
+var mediaAppNames = map[string]string{
+	"web-browser":    "NetGlide",
+	"youtube-player": "YouTube Player",
+}
+
+func (a *app) mediaLockPath() string {
+	return filepath.Join(filepath.Dir(a.dir), ".media-app.lock")
+}
+
+func (a *app) acquireMediaLock() error {
+	a.mu.Lock()
+	if a.lockFile != nil {
+		a.mu.Unlock()
+		return nil
+	}
+	path := a.mediaLockPath()
+	a.mu.Unlock()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		data, _ := io.ReadAll(f)
+		owner := strings.TrimSpace(strings.Split(string(data), "\n")[0])
+		id := strings.Split(owner, "|")[0]
+		name := mediaAppNames[id]
+		if name == "" {
+			name = "another media app"
+		}
+		f.Close()
+		return fmt.Errorf("%s is already running (%s). Close it first (X) before starting %s.", name, id, "NetGlide")
+	}
+	_ = f.Truncate(0)
+	_, _ = f.Seek(0, 0)
+	_, _ = f.WriteString("web-browser|NetGlide")
+	a.mu.Lock()
+	a.lockFile = f
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *app) releaseMediaLock() {
+	a.mu.Lock()
+	f := a.lockFile
+	a.lockFile = nil
+	a.mu.Unlock()
+	if f != nil {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}
+}
+
 func (a *app) clearOnExitEnabled() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -529,6 +607,21 @@ func (a *app) handleReader(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+func (a *app) handleFrameSeq(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method", http.StatusMethodNotAllowed)
+		return
+	}
+	q := r.URL.Query()
+	since, _ := strconv.ParseUint(q.Get("since"), 10, 64)
+	waitMS, _ := strconv.Atoi(q.Get("wait"))
+	if waitMS <= 0 || waitMS > 1000 {
+		waitMS = 350
+	}
+	seq := a.browser.FrameSeqWait(q.Get("tab"), since, time.Duration(waitMS)*time.Millisecond)
+	writeJSON(w, http.StatusOK, map[string]any{"seq": seq})
 }
 
 func (a *app) handleFrame(w http.ResponseWriter, r *http.Request) {
@@ -644,6 +737,7 @@ func newServer(a *app) *http.Server {
 	})
 	mux.HandleFunc("/paths", a.handlePaths)
 	mux.HandleFunc("/history", a.handleHistory)
+	mux.HandleFunc("/frameseq", a.handleFrameSeq)
 	return &http.Server{
 		Addr: listenAddr(),
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

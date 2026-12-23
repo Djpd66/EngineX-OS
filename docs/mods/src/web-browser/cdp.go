@@ -25,11 +25,11 @@ import (
 
 const (
 	cdpPortDefault = 17851
-	viewportWidth  = 854
-	viewportHeight = 480
-	captureWidth   = 854
-	captureHeight  = 480
-	captureQuality = 45
+	viewportWidth  = 1280
+	viewportHeight = 706
+	captureWidth   = 1280
+	captureHeight  = 706
+	captureQuality = 50
 )
 
 const mobileUA = "Mozilla/5.0 (Linux; Android 14; EngineX) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Mobile Safari/537.36"
@@ -66,14 +66,17 @@ const pageGuardScript = `(() => {
         }
       } catch (e) {}
     };
+    let ytQ = "small";
+    const ytNames = { 144: "tiny", 240: "small", 360: "medium" };
+    window.__ngSetQuality = (h) => { try { ytQ = ytNames[String(h)] || "small"; cap(); } catch (e) {} };
     const cap = () => {
       try {
         if (host.indexOf("youtube.com") >= 0 || host.indexOf("youtu.be") >= 0) {
           const p = document.getElementById("movie_player");
-          if (p && typeof p.setPlaybackQualityRange === "function") p.setPlaybackQualityRange("small", "small");
-          if (p && typeof p.setPlaybackQuality === "function") p.setPlaybackQuality("small");
+          if (p && typeof p.setPlaybackQualityRange === "function") p.setPlaybackQualityRange(ytQ, ytQ);
+          if (p && typeof p.setPlaybackQuality === "function") p.setPlaybackQuality(ytQ);
           const v = document.querySelector("video");
-          if (v && typeof v.setPlaybackQuality === "function") v.setPlaybackQuality("small");
+          if (v && typeof v.setPlaybackQuality === "function") v.setPlaybackQuality(ytQ);
         } else if (host.indexOf("vimeo.com") >= 0) {
           document.querySelectorAll('iframe[src*="player.vimeo.com"]').forEach((f) => {
             try {
@@ -280,6 +283,8 @@ type tab struct {
 	history    []string
 	histIdx    int
 	frame      []byte
+	frameSeq   uint64
+	frameCh    chan struct{}
 	targetID   string
 	ws         *websocket.Conn
 	writeMu    sync.Mutex
@@ -404,6 +409,11 @@ func (b *browser) StartEngine(force bool, want string) error {
 	if want == "chromium" || (want == "" && installed) {
 		engine = "chromium"
 	}
+	if b.app != nil {
+		if err := b.app.acquireMediaLock(); err != nil {
+			return err
+		}
+	}
 	b.mu.Lock()
 	if b.running && !force {
 		if want == "" || want == b.engine {
@@ -432,6 +442,9 @@ func (b *browser) StartEngine(force bool, want string) error {
 			b.engine = "stopped"
 			b.lastError = err.Error()
 			b.mu.Unlock()
+			if b.app != nil {
+				b.app.releaseMediaLock()
+			}
 			return err
 		}
 	}
@@ -493,6 +506,9 @@ func (b *browser) Kill() {
 	b.activeID = ""
 	b.minimized = false
 	b.mu.Unlock()
+	if b.app != nil {
+		b.app.releaseMediaLock()
+	}
 	if wasRunning {
 		b.persistSessionLockedFrom(tabs, activeID)
 	}
@@ -648,7 +664,7 @@ func (b *browser) newChromiumTab(rawURL string, activate bool) error {
 	if err != nil {
 		return err
 	}
-	t := &tab{app: b.app, id: b.nextTabID(), targetID: target.ID, url: rawURL, title: rawURL, pending: map[int]chan cdpReply{}}
+	t := &tab{app: b.app, id: b.nextTabID(), targetID: target.ID, url: rawURL, title: rawURL, pending: map[int]chan cdpReply{}, frameCh: make(chan struct{})}
 	if err := t.connect(target.WebSocketDebuggerURL); err != nil {
 		return err
 	}
@@ -924,6 +940,62 @@ func (b *browser) Reader(tabID string) (ReaderPage, error) {
 	return page, nil
 }
 
+func (b *browser) FrameSeqWait(tabID string, since uint64, wait time.Duration) uint64 {
+	b.mu.Lock()
+	var t *tab
+	for _, cand := range b.tabs {
+		if cand.id == tabID || (tabID == "" && cand.id == b.activeID) {
+			t = cand
+			break
+		}
+	}
+	b.mu.Unlock()
+	if t == nil {
+		return 0
+	}
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		t.mu.Lock()
+		seq := t.frameSeq
+		ch := t.frameCh
+		if ch == nil {
+			ch = make(chan struct{})
+			t.frameCh = ch
+		}
+		t.mu.Unlock()
+		if seq != since {
+			return seq
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			t.mu.RLock()
+			seq = t.frameSeq
+			t.mu.RUnlock()
+			return seq
+		}
+	}
+}
+
+func (b *browser) FrameSeq(tabID string) uint64 {
+	b.mu.Lock()
+	var t *tab
+	for _, cand := range b.tabs {
+		if cand.id == tabID || (tabID == "" && cand.id == b.activeID) {
+			t = cand
+			break
+		}
+	}
+	b.mu.Unlock()
+	if t == nil {
+		return 0
+	}
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.frameSeq
+}
+
 func (b *browser) Frame(tabID string) []byte {
 	b.mu.Lock()
 	var t *tab
@@ -983,15 +1055,16 @@ func (b *browser) Input(req *InputRequest) (bool, error) {
 		touch := map[string]any{"x": x, "y": y, "id": 1, "radiusX": 2.0, "radiusY": 2.0, "force": 1.0}
 		_, _ = t.call("Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": []any{touch}})
 		_, _ = t.call("Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}})
-		time.Sleep(30 * time.Millisecond)
-		return t.focusedEditable(), nil
+		return t.focusEditableAt(x, y), nil
 	case "down":
 		touch := map[string]any{"x": x, "y": y, "id": 1, "radiusX": 2.0, "radiusY": 2.0, "force": 1.0}
 		_, _ = t.call("Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": []any{touch}})
 	case "up":
 		_, _ = t.call("Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}})
-		time.Sleep(30 * time.Millisecond)
-		return t.focusedEditable(), nil
+		if req.Focus {
+			return t.focusEditableAt(x, y), nil
+		}
+		return false, nil
 	case "cancel":
 		_, _ = t.call("Input.dispatchTouchEvent", map[string]any{"type": "touchCancel", "touchPoints": []any{}})
 	case "move":
@@ -1009,6 +1082,39 @@ func (b *browser) Input(req *InputRequest) (bool, error) {
 		return false, fmt.Errorf("unknown input kind %q", req.Kind)
 	}
 	return false, nil
+}
+
+func (t *tab) focusEditableAt(x, y float64) bool {
+	expr := fmt.Sprintf(`(() => { try {
+  const el = document.elementFromPoint(%f, %f);
+  if (!el) return false;
+  const tag = (el.tagName || "").toLowerCase();
+  if (tag === "input" || tag === "textarea" || tag === "select") { el.focus(); return true; }
+  if (el.isContentEditable) { const h = el.closest("[contenteditable]") || el; h.focus(); return true; }
+  return false;
+} catch (e) { return false; } })()`, x, y)
+	res, err := t.call("Runtime.evaluate", map[string]any{"expression": expr, "returnByValue": true})
+	if err != nil {
+		return false
+	}
+	var out struct {
+		Result struct {
+			Value bool `json:"value"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(res, &out) != nil || !out.Result.Value {
+		return false
+	}
+	deadline := time.Now().Add(250 * time.Millisecond)
+	for {
+		if t.focusedEditable() {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
 }
 
 func (t *tab) focusedEditable() bool {
@@ -1379,6 +1485,7 @@ func (t *tab) enablePage() error {
 	}
 	t.applySiteMode()
 	t.applyZoom()
+	t.applyQuality()
 	return nil
 }
 
@@ -1414,6 +1521,20 @@ func (t *tab) applyZoom() {
 	_, _ = t.call("Runtime.evaluate", map[string]any{"expression": expr})
 }
 
+func (t *tab) applyQuality() {
+	if t.app == nil {
+		return
+	}
+	t.app.mu.Lock()
+	q := t.app.settings.Quality
+	t.app.mu.Unlock()
+	if q != 144 && q != 240 && q != 360 {
+		q = 240
+	}
+	expr := fmt.Sprintf("(() => { try { if (window.__ngSetQuality) window.__ngSetQuality(%d); } catch (e) {} })()", q)
+	_, _ = t.call("Runtime.evaluate", map[string]any{"expression": expr})
+}
+
 func (b *browser) applySettingsToTabs() {
 	b.mu.Lock()
 	tabs := append([]*tab(nil), b.tabs...)
@@ -1421,6 +1542,7 @@ func (b *browser) applySettingsToTabs() {
 	for _, t := range tabs {
 		t.applySiteMode()
 		t.applyZoom()
+		t.applyQuality()
 	}
 }
 
@@ -1547,9 +1669,20 @@ func (t *tab) readLoop() {
 				if jpg, err := base64.StdEncoding.DecodeString(f.Data); err == nil && len(jpg) > 0 {
 					t.mu.Lock()
 					t.frame = jpg
+					t.frameSeq++
+					if t.frameCh != nil {
+						close(t.frameCh)
+						t.frameCh = make(chan struct{})
+					}
 					t.mu.Unlock()
 				}
-				_ = t.sendNoWait("Page.screencastFrameAck", map[string]any{"sessionId": f.SessionID})
+				// Delay the ACK to cap the screencast at ~25 fps: Chromium waits
+				// for the previous frame's ACK before encoding/sending the next,
+				// which leaves the single background core free for input/UI.
+				sid := f.SessionID
+				time.AfterFunc(40*time.Millisecond, func() {
+					_ = t.sendNoWait("Page.screencastFrameAck", map[string]any{"sessionId": sid})
+				})
 			}
 		} else if msg.Method == "Page.frameNavigated" {
 			var ev struct {
@@ -1566,10 +1699,12 @@ func (t *tab) readLoop() {
 				}
 				go t.refreshTitle()
 				go t.applyZoom()
+				go t.applyQuality()
 			}
 		} else if msg.Method == "Page.loadEventFired" {
 			go t.refreshTitle()
 			go t.applyZoom()
+			go t.applyQuality()
 		} else if msg.Method == "Runtime.bindingCalled" {
 			var ev struct {
 				Name    string `json:"name"`
