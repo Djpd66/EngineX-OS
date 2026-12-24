@@ -35,8 +35,8 @@ ELF_MACHINE = {"enginex-mod-helper-armv7": (1, 40), "enginex-mod-helper-arm64": 
 class ModTests(unittest.TestCase):
     def test_registry_and_archive_members(self):
         registry = json.loads((BASE / "registry.json").read_text())
-        self.assertEqual(registry["updatedAt"], "2026-12-16")
-        self.assertEqual(len(registry["mods"]), 17)
+        self.assertEqual(registry["updatedAt"], "2026-12-23")
+        self.assertEqual(len(registry["mods"]), 19)
         for mod in registry["mods"]:
             blob = (BASE / "packages" / Path(mod["downloadUrl"]).name).read_bytes()
             self.assertEqual(len(blob), mod["size"])
@@ -129,7 +129,10 @@ class ModTests(unittest.TestCase):
     # A unit carries the list of community Mods it was built with (pkg/webui/community_mods.go) and fetches the file that list
     # names from the website. A file that a published version names is joined by a newer one, never taken away: the unit's
     # "Install" would end in "not found" until its owner updates.
-    KEPT = {"xdj-az-ui-theme-3.0.0.tar.gz": "daeb3d70ac73252640cddc634d69dbe22e9f27e0d6803a37d54641ded5f7c53f"}  # v5.4.0.4 to v5.4.0.5
+    KEPT = {
+        "xdj-az-ui-theme-3.0.0.tar.gz": "daeb3d70ac73252640cddc634d69dbe22e9f27e0d6803a37d54641ded5f7c53f",
+        "dualboot-engine-prime4-1.2.1.tar.gz": "d42871077ffe1be2e905c02bd3c19ee9254a77e2262d36ddfe358ac29b3a77e7",
+    }
 
     def test_a_file_that_published_units_fetch_stays_online(self):
         for name, sha in self.KEPT.items():

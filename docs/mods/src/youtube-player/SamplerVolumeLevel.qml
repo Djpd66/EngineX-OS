@@ -18,6 +18,7 @@ Item {
     property string addressText: ""
     property string lastTabKey: ""
     property bool windowMaximized: false
+    property bool suppressMinimizeOnClose: false
     property real windowX: 0
     property real windowY: 0
     property real windowW: 1080
@@ -360,7 +361,12 @@ Item {
     function flushTouchMove() {}
 
     function addressBackspace() {
-        if (addressBar.activeFocus) {
+        if (savePwdInput.activeFocus) {
+            savePasswordText = savePasswordText.slice(0, Math.max(0, savePasswordText.length - 1))
+        } else if (findInput.activeFocus) {
+            findText = findText.slice(0, Math.max(0, findText.length - 1))
+            root.findInPage(findText)
+        } else if (addressBar.activeFocus) {
             addressText = addressText.slice(0, Math.max(0, addressText.length - 1))
         } else {
             sendInput({ kind: "key", key: "Backspace" })
@@ -368,7 +374,11 @@ Item {
     }
 
     function addressEnter() {
-        if (addressBar.activeFocus) {
+        if (savePwdInput.activeFocus) {
+            root.savePassword()
+        } else if (findInput.activeFocus) {
+            findInput.focus = false
+        } else if (addressBar.activeFocus) {
             addressBar.focus = false
             navigate(addressText)
         } else {
@@ -377,7 +387,12 @@ Item {
     }
 
     function keyText(ch) {
-        if (addressBar.activeFocus) {
+        if (savePwdInput.activeFocus) {
+            savePasswordText += ch
+        } else if (findInput.activeFocus) {
+            findText += ch
+            root.findInPage(findText)
+        } else if (addressBar.activeFocus) {
             addressText += ch
         } else {
             sendInput({ kind: "text", text: ch })
@@ -385,10 +400,13 @@ Item {
     }
 
     function keySpecial(k) {
-        if (addressBar.activeFocus) {
+        var qmlFocus = savePwdInput.activeFocus || findInput.activeFocus || addressBar.activeFocus
+        if (qmlFocus) {
             if (k === "Backspace") addressBackspace()
             else if (k === "Enter") addressEnter()
-            else if (k === "Escape") addressBar.focus = false
+            else if (k === "Escape") {
+                savePwdInput.focus = false; findInput.focus = false; addressBar.focus = false; root.keyboardVisible = false
+            }
             return
         }
         sendInput({ kind: "key", key: k })
@@ -494,6 +512,20 @@ Item {
     function goHome() {
         root.settingsOpen = false
         root.navigate(root.homePage)
+    }
+
+    function closeBrowserWindow() {
+        root.suppressMinimizeOnClose = true
+        root.keyboardVisible = false
+        root.settingsOpen = false
+        root.downloadsOpen = false
+        root.selectionMenuOpen = false
+        root.sendAction("kill", null, function() {
+            root.readerHtml = ""
+            root.resetFrames()
+            root.refreshActive()
+        })
+        browserPopup.close()
     }
 
     function toggleMaximize() {
@@ -956,8 +988,12 @@ Item {
             settingsOpen = false
             longPressTimer.stop()
             longPressed = false
-            if (root.selectionMenuOpen) root.dismissSelection()
-            if (root.state && root.state.running) sendAction("minimize")
+            if (root.selectionMenuOpen) { root.selectionMenuOpen = false; root.selectionText = ""; root.selectionLink = ""; root.sendAction("selection_dismiss") }
+            if (root.suppressMinimizeOnClose) {
+                root.suppressMinimizeOnClose = false
+            } else if (root.state && root.state.running) {
+                sendAction("minimize")
+            }
         }
 
         contentItem: Item {
@@ -967,8 +1003,8 @@ Item {
                 id: browserWindow
                 x: root.windowMaximized ? 0 : root.windowX
                 y: root.windowMaximized ? 0 : root.windowY
-                width: root.windowMaximized ? parent.width : root.windowW
-                height: root.windowMaximized ? parent.height : root.windowH
+                width: root.windowMaximized ? browserPopup.width : root.windowW
+                height: root.windowMaximized ? browserPopup.height : root.windowH
                 color: "#08111c"
                 border.color: root.windowMaximized ? "#08111c" : "#00a5c2"
                 border.width: root.windowMaximized ? 0 : 2
@@ -996,11 +1032,12 @@ Item {
                         startPX = p.x; startPY = p.y
                         startWX = root.windowX; startWY = root.windowY
                     }
+                    onDoubleClicked: root.toggleMaximize()
                     onPositionChanged: function(m) {
                         if (!pressed || root.windowMaximized) return
                         var p = mapToItem(browserWindow.parent, m.x, m.y)
-                        var maxX = Math.max(0, browserWindow.parent.width - browserWindow.width)
-                        var maxY = Math.max(0, browserWindow.parent.height - browserWindow.height)
+                        var maxX = Math.max(0, browserPopup.width - browserWindow.width)
+                        var maxY = Math.max(0, browserPopup.height - browserWindow.height)
                         root.windowX = Math.max(0, Math.min(maxX, startWX + p.x - startPX))
                         root.windowY = Math.max(0, Math.min(maxY, startWY + p.y - startPY))
                     }
@@ -1021,6 +1058,7 @@ Item {
 
                 Row {
                     id: titleButtons
+                    z: 10
                     anchors.right: parent.right
                     anchors.rightMargin: 4
                     anchors.verticalCenter: parent.verticalCenter
@@ -1041,7 +1079,7 @@ Item {
                         width: 34; height: 24; radius: 4
                         color: killArea.pressed ? "#6b1a26" : "#3a1a22"
                         Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 14; color: "#ffb3bd" }
-                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.sendAction("kill", null, function() { root.readerHtml = ""; root.resetFrames(); root.refreshActive() }) }
+                        MouseArea { id: killArea; anchors.fill: parent; onClicked: root.closeBrowserWindow() }
                     }
                 }
             }
@@ -1069,8 +1107,8 @@ Item {
                     onPositionChanged: function(m) {
                         if (!pressed || root.windowMaximized) return
                         var p = mapToItem(browserWindow.parent, m.x, m.y)
-                        var maxX = Math.max(0, browserWindow.parent.width - browserWindow.width)
-                        var maxY = Math.max(0, browserWindow.parent.height - browserWindow.height)
+                        var maxX = Math.max(0, browserPopup.width - browserWindow.width)
+                        var maxY = Math.max(0, browserPopup.height - browserWindow.height)
                         root.windowX = Math.max(0, Math.min(maxX, startWX + p.x - startPX))
                         root.windowY = Math.max(0, Math.min(maxY, startWY + p.y - startPY))
                     }
@@ -1160,11 +1198,21 @@ Item {
                             color: "#ffffff"
                             font.pixelSize: 17
                             selectByMouse: true
+                            readOnly: true
                             clip: true
                             text: root.addressText
                             onTextChanged: if (text !== root.addressText) root.addressText = text
-                            onActiveFocusChanged: if (activeFocus) root.keyboardVisible = true
+                            onActiveFocusChanged: if (activeFocus) { root.keyboardVisible = true; try { Qt.inputMethod.hide() } catch (e) {} }
                             onAccepted: root.navigate(text)
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                savePwdInput.focus = false; findInput.focus = false
+                                addressBar.forceActiveFocus()
+                                root.keyboardVisible = true
+                                try { Qt.inputMethod.hide() } catch (e) {}
+                            }
                         }
                     }
 
@@ -1231,9 +1279,19 @@ Item {
                             verticalAlignment: TextInput.AlignVCenter
                             color: "#ffffff"
                             font.pixelSize: 13
+                            readOnly: true
                             text: root.findText
                             onTextChanged: { root.findText = text; root.findInPage(text) }
                             onAccepted: addressBar.focus = false
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            onClicked: {
+                                addressBar.focus = false; savePwdInput.focus = false
+                                findInput.forceActiveFocus()
+                                root.keyboardVisible = true
+                                try { Qt.inputMethod.hide() } catch (e) {}
+                            }
                         }
                     }
                     Text {
@@ -1452,13 +1510,27 @@ Item {
                     }
                     Row {
                         spacing: 6
-                        TextInput {
-                            width: 180
-                            echoMode: root.savePasswordText ? TextInput.Password : TextInput.Normal
-                            text: root.savePasswordText
-                            onTextChanged: if (text !== root.savePasswordText) root.savePasswordText = text
-                            font.pixelSize: 13
-                            color: "#ffffff"
+                        Item {
+                            width: 180; height: 24
+                            TextInput {
+                                id: savePwdInput
+                                anchors.fill: parent
+                                readOnly: true
+                                echoMode: root.savePasswordText ? TextInput.Password : TextInput.Normal
+                                text: root.savePasswordText
+                                onTextChanged: if (text !== root.savePasswordText) root.savePasswordText = text
+                                font.pixelSize: 13
+                                color: "#ffffff"
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                onClicked: {
+                                    addressBar.focus = false; findInput.focus = false
+                                    savePwdInput.forceActiveFocus()
+                                    root.keyboardVisible = true
+                                    try { Qt.inputMethod.hide() } catch (e) {}
+                                }
+                            }
                         }
                         Rectangle {
                             width: 80; height: 34; radius: 6
@@ -1588,6 +1660,10 @@ Item {
                         property bool down: false
                         onPressed: function(m) {
                             down = true
+                            addressBar.focus = false
+                            findInput.focus = false
+                            savePwdInput.focus = false
+                            try { Qt.inputMethod.hide() } catch (e) {}
                             root.longPressed = false
                             root.pulling = false
                             root.pointerMoved = false
@@ -2256,125 +2332,140 @@ Item {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
-                height: root.keyboardVisible ? 318 : 0
+                height: root.keyboardVisible ? 306 : 0
                 visible: root.keyboardVisible
+                z: 50
                 color: "#0e1926"
                 border.color: "#22364a"
                 border.width: 1
 
                 Column {
                     anchors.fill: parent
-                    anchors.margins: 8
-                    spacing: 5
+                    anchors.margins: 6
+                    spacing: 4
 
                     Row {
+                        id: krow1
+                        width: parent.width
                         spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
                         Repeater {
                             model: root.keyboardLayout === "upper" ? ["Q","W","E","R","T","Y","U","I","O","P"] : ["q","w","e","r","t","y","u","i","o","p"]
                             delegate: Rectangle {
-                                width: 116; height: 48; radius: 6
+                                width: Math.max(28, Math.floor((krow1.width - 9 * 4) / 10)); height: 44; radius: 6
                                 color: keyArea1.pressed ? "#22506a" : "#1b2d42"
-                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 20 }
+                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 18 }
                                 MouseArea { id: keyArea1; anchors.fill: parent; onClicked: root.keyText(modelData) }
                             }
                         }
                     }
                     Row {
+                        id: krow2
+                        width: parent.width
                         spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
                         Repeater {
                             model: root.keyboardLayout === "upper" ? ["A","S","D","F","G","H","J","K","L"] : ["a","s","d","f","g","h","j","k","l"]
                             delegate: Rectangle {
-                                width: 116; height: 48; radius: 6
+                                width: Math.max(28, Math.floor((krow2.width - 8 * 4) / 9)); height: 44; radius: 6
                                 color: keyArea2.pressed ? "#22506a" : "#1b2d42"
-                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 20 }
+                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 18 }
                                 MouseArea { id: keyArea2; anchors.fill: parent; onClicked: root.keyText(modelData) }
                             }
                         }
                     }
                     Row {
+                        id: krow3
+                        width: parent.width
                         spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
+                        readonly property real sideW: Math.max(56, Math.floor((width - 8 * 4) / 9))
+                        readonly property real letterW: Math.max(26, Math.floor((width - 2 * sideW - 8 * 4) / 7))
                         Rectangle {
-                            width: 124; height: 48; radius: 6
+                            width: krow3.sideW; height: 44; radius: 6
                             color: shiftArea.pressed ? "#22506a" : (root.keyboardLayout === "upper" ? "#0d5a78" : "#1b2d42")
-                            Text { anchors.centerIn: parent; text: "⇧"; color: "#ffffff"; font.pixelSize: 20 }
+                            Text { anchors.centerIn: parent; text: "⇧"; color: "#ffffff"; font.pixelSize: 18 }
                             MouseArea { id: shiftArea; anchors.fill: parent; onClicked: root.keyboardLayout = root.keyboardLayout === "upper" ? "lower" : "upper" }
                         }
                         Repeater {
                             model: root.keyboardLayout === "upper" ? ["Z","X","C","V","B","N","M"] : ["z","x","c","v","b","n","m"]
                             delegate: Rectangle {
-                                width: 104; height: 48; radius: 6
+                                width: krow3.letterW; height: 44; radius: 6
                                 color: keyArea3.pressed ? "#22506a" : "#1b2d42"
-                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 20 }
+                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 18 }
                                 MouseArea { id: keyArea3; anchors.fill: parent; onClicked: root.keyText(modelData) }
                             }
                         }
                         Rectangle {
-                            width: 130; height: 48; radius: 6
+                            width: krow3.sideW; height: 44; radius: 6
                             color: bsArea.pressed ? "#5a2430" : "#3a1a22"
-                            Text { anchors.centerIn: parent; text: "⌫"; color: "#ffffff"; font.pixelSize: 22 }
+                            Text { anchors.centerIn: parent; text: "⌫"; color: "#ffffff"; font.pixelSize: 18 }
                             MouseArea { id: bsArea; anchors.fill: parent; onClicked: root.keySpecial("Backspace") }
                         }
                     }
                     Row {
+                        id: krow4
+                        width: parent.width
                         spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
                         Repeater {
                             model: ["ą","ć","ę","ł","ń","ó","ś","ź","ż","1","2","3","4","5","6","7","8","9","0"]
                             delegate: Rectangle {
-                                width: 58; height: 44; radius: 6
+                                width: Math.max(20, Math.floor((krow4.width - 19 * 4) / 20)); height: 38; radius: 5
                                 color: keyArea4.pressed ? "#22506a" : "#1b2d42"
-                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 18 }
+                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 15 }
                                 MouseArea { id: keyArea4; anchors.fill: parent; onClicked: root.keyText(modelData) }
                             }
                         }
                     }
                     Row {
+                        id: krow5
+                        width: parent.width
                         spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
                         Repeater {
                             model: ["-", "_", ".", "/", ":", "?", "&", "=", "%", "@"]
                             delegate: Rectangle {
-                                width: 116; height: 44; radius: 6
+                                width: Math.max(28, Math.floor((krow5.width - 9 * 4) / 10)); height: 38; radius: 5
                                 color: keyArea5.pressed ? "#22506a" : "#1b2d42"
-                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 18 }
+                                Text { anchors.centerIn: parent; text: modelData; color: "#ffffff"; font.pixelSize: 16 }
                                 MouseArea { id: keyArea5; anchors.fill: parent; onClicked: root.keyText(modelData) }
                             }
                         }
                     }
                     Row {
-                        spacing: 5
+                        id: krow6
+                        width: parent.width
+                        spacing: 4
                         anchors.horizontalCenter: parent.horizontalCenter
                         Rectangle {
-                            width: 92; height: 44; radius: 6
+                            width: Math.floor(krow6.width * 0.09); height: 42; radius: 6
                             color: tabKeyArea.pressed ? "#22506a" : "#1b2d42"
-                            Text { anchors.centerIn: parent; text: "Tab"; color: "#ffffff"; font.pixelSize: 16 }
+                            Text { anchors.centerIn: parent; text: "Tab"; color: "#ffffff"; font.pixelSize: 14 }
                             MouseArea { id: tabKeyArea; anchors.fill: parent; onClicked: root.keySpecial("Tab") }
                         }
                         Rectangle {
-                            width: 320; height: 44; radius: 6
+                            width: Math.floor(krow6.width * 0.36); height: 42; radius: 6
                             color: spaceArea.pressed ? "#22506a" : "#1b2d42"
-                            Text { anchors.centerIn: parent; text: "space"; color: "#ffffff"; font.pixelSize: 16 }
+                            Text { anchors.centerIn: parent; text: "space"; color: "#ffffff"; font.pixelSize: 14 }
                             MouseArea { id: spaceArea; anchors.fill: parent; onClicked: root.keyText(" ") }
                         }
                         Rectangle {
-                            width: 100; height: 44; radius: 6
+                            width: Math.floor(krow6.width * 0.11); height: 42; radius: 6
                             color: pasteKeyArea.pressed ? "#22506a" : "#1b2d42"
-                            Text { anchors.centerIn: parent; text: "Paste"; color: "#ffffff"; font.pixelSize: 15 }
+                            Text { anchors.centerIn: parent; text: "Paste"; color: "#ffffff"; font.pixelSize: 13 }
                             MouseArea { id: pasteKeyArea; anchors.fill: parent; onClicked: root.pasteClipboard() }
                         }
                         Rectangle {
-                            width: 104; height: 44; radius: 6
+                            width: Math.floor(krow6.width * 0.12); height: 42; radius: 6
                             color: enterArea.pressed ? "#008ba3" : "#00a5c2"
-                            Text { anchors.centerIn: parent; text: "Enter"; color: "#ffffff"; font.pixelSize: 16; font.bold: true }
+                            Text { anchors.centerIn: parent; text: "Enter"; color: "#ffffff"; font.pixelSize: 14; font.bold: true }
                             MouseArea { id: enterArea; anchors.fill: parent; onClicked: root.keySpecial("Enter") }
                         }
                         Rectangle {
-                            width: 84; height: 44; radius: 6
+                            width: Math.floor(krow6.width * 0.11); height: 42; radius: 6
                             color: hideArea.pressed ? "#22506a" : "#1b2d42"
-                            Text { anchors.centerIn: parent; text: "Hide"; color: "#ffffff"; font.pixelSize: 15 }
+                            Text { anchors.centerIn: parent; text: "Hide"; color: "#ffffff"; font.pixelSize: 13 }
                             MouseArea { id: hideArea; anchors.fill: parent; onClicked: root.keyboardVisible = false }
                         }
                     }
@@ -2406,8 +2497,8 @@ Item {
                     onPositionChanged: function(m) {
                         if (!pressed || root.windowMaximized) return
                         var p = mapToItem(browserWindow.parent, m.x, m.y)
-                        var maxW = browserWindow.parent.width - root.windowX
-                        var maxH = browserWindow.parent.height - root.windowY
+                        var maxW = browserPopup.width - root.windowX
+                        var maxH = browserPopup.height - root.windowY
                         var chromeH = 126
                         var nw = Math.max(960, Math.min(maxW, startW + p.x - startPX))
                         var nh = Math.round((nw - 2) * 565 / 1024) + chromeH + 2
