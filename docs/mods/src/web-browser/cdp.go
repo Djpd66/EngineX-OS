@@ -1062,6 +1062,7 @@ func (b *browser) Input(req *InputRequest) (bool, error) {
 	case "down":
 		touch := map[string]any{"x": x, "y": y, "id": 1, "radiusX": 2.0, "radiusY": 2.0, "force": 1.0}
 		_ = t.sendNoReply("Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": []any{touch}})
+		return t.focusEditableAt(x, y), nil
 	case "up":
 		_ = t.sendNoReply("Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}})
 		if req.Focus {
@@ -1159,6 +1160,10 @@ func (b *browser) launchChromium() error {
 		"--hide-scrollbars", "--mute-audio", "--no-first-run", "--no-default-browser-check",
 		"--disable-background-networking", "--disable-component-update", "--disable-sync",
 		"--disable-extensions", "--disable-default-apps", "--disable-popup-blocking",
+		"--disable-background-timer-throttling", "--disable-backgrounding-occluded-windows",
+		"--disable-renderer-backgrounding", "--disable-hang-monitor",
+		"--disable-ipc-flooding-protection", "--disable-client-side-phishing-detection",
+		"--disable-domain-reliability", "--disable-features=Translate,BackForwardCache,CalculateNativeWinOcclusion",
 		"--autoplay-policy=document-user-activation-required",
 		"--renderer-process-limit=1", "--js-flags=--max-old-space-size=320",
 	}
