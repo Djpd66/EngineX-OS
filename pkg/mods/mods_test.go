@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,9 +123,22 @@ func TestScriptEnvironment(t *testing.T) {
 // Every shipped official package must install and validate; tailscale-remote is a built-in system Mod.
 func TestOfficialModPackagesInstallAndValidate(t *testing.T) {
 	paths, err := filepath.Glob("../../docs/mods/packages/*.tar.gz")
-	if err != nil || len(paths) != 18 {
+	if err != nil || len(paths) != 21 {
 		t.Fatalf("official packages: %v %v", paths, err)
 	}
+	kept := 0
+	filtered := paths[:0]
+	for _, path := range paths {
+		if filepath.Base(path) == "xdj-az-ui-theme-3.0.0.tar.gz" {
+			kept++
+			continue
+		}
+		filtered = append(filtered, path)
+	}
+	if kept != 1 {
+		t.Fatalf("expected kept theme 3.0.0, got %d", kept)
+	}
+	paths = filtered
 	deck := testCompatibilityDeck(t)
 	deck.host = modHost{"5.4.0", "jc11"}
 	mgr := deck.manager
@@ -187,7 +199,9 @@ func TestOfficialModPackagesInstallAndValidate(t *testing.T) {
 			strings.HasPrefix(name, "prime4-steady-leds-") ||
 			strings.HasPrefix(name, "splash-manager-") ||
 			strings.HasPrefix(name, "dualboot-engine-prime4-") ||
-			strings.HasPrefix(name, "youtube-player-")
+			strings.HasPrefix(name, "youtube-player-") ||
+			strings.HasPrefix(name, "practice-mode-") ||
+			strings.HasPrefix(name, "maestro-dmx-studio-")
 		isSplashManager := strings.HasPrefix(name, "splash-manager-")
 		if !mod.Valid || mod.Official == isCommunity || mod.Enabled || mod.Drive != "internal" || mod.Category == "" ||
 			name != mod.ID+"-"+mod.Version+".tar.gz" ||
@@ -199,7 +213,7 @@ func TestOfficialModPackagesInstallAndValidate(t *testing.T) {
 		}
 	}
 	list, err := mgr.Discover()
-	if err != nil || len(list) != 17 {
+	if err != nil || len(list) != 19 {
 		t.Fatalf("installed: %+v %v", list, err)
 	}
 	for _, m := range list {
