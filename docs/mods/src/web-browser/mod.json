@@ -4,12 +4,19 @@
   "version": "1.0.0",
   "author": "DJPD66 - Piotr D.",
   "category": "browser",
-  "description": "Control Center web browser with one to two tabs (hard limit 2), bookmarks, persistent session, hideable on-screen keyboard and minimize/restart controls. Adds a separate Browser tile beside Sampler Volume without touching Dual OS Switch. Uses a built-in lightweight reader and an optional Chromium headless runtime (installed on demand) for modern December 2026 web pages.",
-  "official": true,
+  "description": "Official EngineX OS Mod adding a dynamic Browser tile to Control Center without replacing stock tiles. Control Center web browser (NetGlide only), 1-2 tabs, bookmarks, history, persistent session, on-screen keyboard, password manager, window controls and shared audio routing settings. Uses the Chromium headless runtime installed on demand and reuses an existing runtime when available.",
   "homepage": "https://enginexdj.com/#mods",
   "license": "GPL-3.0-or-later",
   "qmlFiles": {
-    "SamplerVolumeLevel.qml": "Skins/Embedded/Views/ControlCenter/Tabs/ControlCenter/Entries/SamplerVolumeLevel.qml"
+    "Tile.qml": "EngineXMods/web-browser/Tile.qml",
+    "SamplerVolumeLevel.qml": "EngineXMods/web-browser/BrowserUI.qml"
   },
-  "script": "start.sh"
+  "script": "start.sh",
+  "controlCenterTiles": [
+    {
+      "file": "Tile.qml",
+      "order": 20
+    }
+  ],
+  "official": true
 }

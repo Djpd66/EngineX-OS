@@ -6,8 +6,9 @@ import Planck 1.0
 
 Item {
     id: root
-    width: 256 * 2 + 24
-    height: 104
+    width: 1
+    height: 1
+    opacity: 0
 
     property var state: ({})
     property bool helperOnline: false
@@ -187,11 +188,13 @@ Item {
         })
     }
 
+    function openFromTile() {
+        browserPopup.open()
+        pollStatus()
+        openBrowser()
+    }
+
     function openBrowser() {
-        if (!root.helperOnline) {
-            pollStatus()
-            return
-        }
         var running = !!(root.state && root.state.running)
         if (root.state && root.state.minimized) {
             busy = true
@@ -821,136 +824,6 @@ Item {
         interval: 20
         repeat: false
         onTriggered: root.flushTouchMove()
-    }
-
-    Row {
-        id: mediaTilesRow
-        width: parent.width
-        height: parent.height
-        spacing: 24
-
-        Rectangle {
-            id: scFaderEchoTile
-            objectName: "ControlCenter_StockFaderEcho"
-            width: 256
-            height: 104
-            radius: 16
-            readonly property bool hasFx: (typeof Config !== "undefined" && Config && Config.audio && Config.audio.fx && Config.audio.fx.hasTransitionFx && !(Config.device && Config.device.hasHardwareFaderFxButtons))
-            readonly property var vfx: (typeof PlanckGUI !== "undefined" && PlanckGUI && PlanckGUI.views) ? (PlanckGUI.views.transitionFx || null) : null
-            readonly property bool faderOn: !!(vfx && vfx.enabled)
-            visible: hasFx
-            color: faderTap.pressed ? "#0f5f78" : (faderOn ? "#153243" : "#222933")
-            border { width: 2; color: faderOn ? "#00c3e3" : "#4b5563" }
-            Column {
-                anchors.centerIn: parent
-                spacing: 6
-                width: parent.width - 20
-                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: "Fader Echo"; font: Style.fontH3; color: "#ffffff" }
-                Text { width: parent.width; horizontalAlignment: Text.AlignHCenter; elide: Text.ElideRight; text: scFaderEchoTile.faderOn ? "On" : "Off"; font.pixelSize: 15; font.bold: true; color: scFaderEchoTile.faderOn ? "#7ef0ff" : "#9ca3af" }
-            }
-            MouseArea {
-                id: faderTap
-                anchors.fill: parent
-                onClicked: {
-                    var v = scFaderEchoTile.vfx
-                    if (!v) return
-                    var on = !v.enabled
-                    try {
-                        if (typeof root !== "undefined" && root && typeof root.scSetTransitionFx === "function") root.scSetTransitionFx(v, on, false)
-                        else v.enabled = on
-                    } catch (e) {
-                        try { v.enabled = on } catch (e2) {}
-                    }
-                    try { if (typeof root !== "undefined" && root && typeof root.scCall === "function") root.scCall("upfaderEcho=" + (on ? "1" : "0")) } catch (e3) {}
-                }
-            }
-        }
-
-        Rectangle {
-            id: browserTile
-            objectName: "ControlCenter_YouTubePlayer"
-            width: 256
-            height: 104
-            radius: 16
-            color: browserTap.pressed ? "#0f5f78" : (root.state && root.state.running ? "#153243" : "#222933")
-            border {
-                width: 2
-                color: root.state && root.state.running ? "#00c3e3" : "#4b5563"
-            }
-
-            Column {
-                anchors.centerIn: parent
-                spacing: 6
-                width: parent.width - 20
-                visible: !root.engineMenuOpen
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: "YouTube"
-                    font: Style.fontH3
-                    color: "#ffffff"
-                }
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: root.tileDetail
-                    font.pixelSize: 15
-                    font.bold: true
-                    color: root.state && root.state.running ? "#7ef0ff" : ((root.state && root.state.error) ? "#ffb3bd" : "#9ca3af")
-                }
-            }
-
-            MouseArea {
-                id: browserTap
-                anchors.fill: parent
-                visible: !root.engineMenuOpen
-                onClicked: root.openBrowser()
-            }
-
-            Rectangle {
-                objectName: "ControlCenter_YouTubePlayerEngineMenu"
-                anchors.fill: parent
-                visible: false
-                radius: 14
-                color: "#0b1118"
-                border.color: "#00c3e3"
-                border.width: 2
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    spacing: 4
-                    Rectangle {
-                        width: parent.width
-                        height: 34
-                        radius: 6
-                        color: engineReaderTap.pressed ? "#334155" : "#1e293b"
-                        Text { anchors.centerIn: parent; text: "Reader"; color: "#ffffff"; font.pixelSize: 14; font.bold: true }
-                        MouseArea { id: engineReaderTap; anchors.fill: parent; onClicked: root.chooseEngine("reader") }
-                    }
-                    Rectangle {
-                        width: parent.width
-                        height: 34
-                        radius: 6
-                        color: engineChromiumTap.pressed ? "#007a94" : "#00a6c7"
-                        Text {
-                            anchors.centerIn: parent
-                            width: parent.width - 12
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            text: (root.state && root.state.runtimeInstalled) ? "YouTube Player" : "YouTube Player (install)"
-                            color: "#0b1118"
-                            font.pixelSize: 14
-                            font.bold: true
-                        }
-                        MouseArea { id: engineChromiumTap; anchors.fill: parent; onClicked: root.chooseEngine("chromium") }
-                    }
-                }
-            }
-        }
     }
 
     Popup {

@@ -50,8 +50,7 @@ shell is the lightest current Chromium build suitable for an off-screen QML over
 ## Requirements and limits
 
 - EngineX OS 5.4.0+, `Standard` Performance Mode (Mods are paused in Club/Minimal/Ultra).
-- The Mod QML overlays the stock `SamplerVolumeLevel` entry (not `DayModeEnable`), so it is independent
-  of `dual-os-switch`; both Mods can be enabled at the same time.
+- The Mod QML adds its own dynamic tile via `controlCenterTiles` (`Tile.qml` in `EngineXMods/web-browser/Tile.qml`); stock Control Center tiles are not replaced, so it coexists with every other Mod and with `dual-os-switch`.
 - One tab is recommended on a 2 GB DDR3 PRIME 4 while Engine is playing; **at most 2 tabs** are allowed.
 - CPU isolation: `start.sh` pins the helper and its Chromium child to **CPU3** (background
   core, `enginex-background.slice`); CPU0 is ALSA real-time audio and CPU1-2 are Engine UI/waveform,
@@ -263,3 +262,8 @@ patch per-Mod binaries and do not touch the real-time audio thread):
 
 The Mods do not modify `libengine-ui-hook.so`; this is left for the core author as requested above.
 
+
+
+## Dynamic Control Center tile
+
+This Mod uses the EngineX 5.4.0.5 r2+ `controlCenterTiles` API: `Tile.qml` is loaded only while Control Center is open and opens `BrowserUI.qml` (the full window UI) via a Loader on click. No stock `ControlCenterTab.qml` or entry file is replaced, so tiles from other Mods stay visible. On older EngineX the entry is ignored and the Mod still installs.
