@@ -956,8 +956,9 @@ Item {
     Popup {
         id: browserPopup
         objectName: "EngineX_YouTubePlayerPopup"
-        readonly property real screenW: root.Window.width > 0 ? root.Window.width : 1280
-        readonly property real screenH: root.Window.height > 0 ? root.Window.height : 800
+        parent: Overlay.overlay !== null && Overlay.overlay !== undefined ? Overlay.overlay : root
+        readonly property real screenW: (Overlay.overlay && Overlay.overlay.width > 0) ? Overlay.overlay.width : (root.Window.width > 0 ? root.Window.width : 1280)
+        readonly property real screenH: (Overlay.overlay && Overlay.overlay.height > 0) ? Overlay.overlay.height : (root.Window.height > 0 ? root.Window.height : 800)
         width: screenW
         height: screenH
         x: 0
