@@ -6,8 +6,9 @@ import Planck 1.0
 
 Item {
     id: root
-    width: 256 * 2 + 24
-    height: 104
+    width: 1
+    height: 1
+    opacity: 0
 
     property var state: ({})
     property bool helperOnline: false
@@ -187,11 +188,13 @@ Item {
         })
     }
 
+    function openFromTile() {
+        browserPopup.open()
+        pollStatus()
+        openBrowser()
+    }
+
     function openBrowser() {
-        if (!root.helperOnline) {
-            pollStatus()
-            return
-        }
         var running = !!(root.state && root.state.running)
         if (root.state && root.state.minimized) {
             busy = true
@@ -821,183 +824,6 @@ Item {
         interval: 20
         repeat: false
         onTriggered: root.flushTouchMove()
-    }
-
-    Row {
-        id: samplerAndBrowserRow
-        width: parent.width
-        height: parent.height
-        spacing: 24
-
-        Rectangle {
-            id: scSamplerVolTile
-            objectName: "ControlCenter_SamplerVolume"
-            width: 256
-            height: 104
-            radius: 16
-            color: Style.surface03Color
-            property var prop: Planck.getProperty("/Engine/Sampler/VolumeLevel")
-            readonly property real vol: prop && prop.translator ? prop.translator.value : 0
-            readonly property bool canDec: vol > 0.001
-            readonly property bool canInc: vol < 0.999
-            function scStepVolume(delta) {
-                if (!(prop && prop.translator)) return
-                prop.translator.value = Math.max(0, Math.min(1, Math.round((vol + delta) * 20) / 20))
-            }
-            Text {
-                x: 14
-                y: 8
-                width: scSamplerVolTile.width - 28
-                elide: Text.ElideRight
-                text: (Math.scI18n ? Math.scI18n.t("Sampler Volume") : "Sampler Volume")
-                font: Style.fontH4
-                color: Style.font01Color
-            }
-            Row {
-                x: 12
-                y: 36
-                spacing: -1
-                Rectangle {
-                    objectName: "ControlCenter_SamplerVolume_Dec"
-                    width: 44
-                    height: 56
-                    color: samplerDecTap.pressed && scSamplerVolTile.canDec ? "#6a6a6a" : "#4a4a4a"
-                    border { width: 1; color: "#a8a8a8" }
-                    Text {
-                        anchors.centerIn: parent
-                        text: "-"
-                        font: Style.fontH3
-                        color: scSamplerVolTile.canDec ? "#ffffff" : "#707070"
-                    }
-                    MouseArea {
-                        id: samplerDecTap
-                        anchors.fill: parent
-                        enabled: scSamplerVolTile.canDec
-                        onClicked: scSamplerVolTile.scStepVolume(-0.05)
-                    }
-                }
-                Rectangle {
-                    objectName: "ControlCenter_SamplerVolume_Value"
-                    width: scSamplerVolTile.width - 24 - 88 + 2
-                    height: 56
-                    z: 1
-                    color: "#353a42"
-                    border { width: 1; color: "#a8a8a8" }
-                    Text {
-                        objectName: "ControlCenter_SamplerVolume_Text"
-                        anchors.centerIn: parent
-                        text: Math.round(scSamplerVolTile.vol * 100) + "%"
-                        font: Style.fontH3
-                        color: "#ffffff"
-                    }
-                }
-                Rectangle {
-                    objectName: "ControlCenter_SamplerVolume_Inc"
-                    width: 44
-                    height: 56
-                    color: samplerIncTap.pressed && scSamplerVolTile.canInc ? "#6a6a6a" : "#4a4a4a"
-                    border { width: 1; color: "#a8a8a8" }
-                    Text {
-                        anchors.centerIn: parent
-                        text: "+"
-                        font: Style.fontH3
-                        color: scSamplerVolTile.canInc ? "#ffffff" : "#707070"
-                    }
-                    MouseArea {
-                        id: samplerIncTap
-                        anchors.fill: parent
-                        enabled: scSamplerVolTile.canInc
-                        onClicked: scSamplerVolTile.scStepVolume(0.05)
-                    }
-                }
-            }
-        }
-
-        Rectangle {
-            id: browserTile
-            objectName: "ControlCenter_Browser"
-            width: 256
-            height: 104
-            radius: 16
-            color: browserTap.pressed ? "#0f5f78" : (root.state && root.state.running ? "#153243" : "#222933")
-            border {
-                width: 2
-                color: root.state && root.state.running ? "#00c3e3" : "#4b5563"
-            }
-
-            Column {
-                anchors.centerIn: parent
-                spacing: 6
-                width: parent.width - 20
-                visible: !root.engineMenuOpen
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: "Browser"
-                    font: Style.fontH3
-                    color: "#ffffff"
-                }
-
-                Text {
-                    width: parent.width
-                    horizontalAlignment: Text.AlignHCenter
-                    elide: Text.ElideRight
-                    text: root.tileDetail
-                    font.pixelSize: 15
-                    font.bold: true
-                    color: root.state && root.state.running ? "#7ef0ff" : ((root.state && root.state.error) ? "#ffb3bd" : "#9ca3af")
-                }
-            }
-
-            MouseArea {
-                id: browserTap
-                anchors.fill: parent
-                visible: !root.engineMenuOpen
-                onClicked: root.openBrowser()
-            }
-
-            Rectangle {
-                objectName: "ControlCenter_BrowserEngineMenu"
-                anchors.fill: parent
-                visible: false
-                radius: 14
-                color: "#0b1118"
-                border.color: "#00c3e3"
-                border.width: 2
-                Column {
-                    anchors.fill: parent
-                    anchors.margins: 6
-                    spacing: 4
-                    Rectangle {
-                        width: parent.width
-                        height: 34
-                        radius: 6
-                        color: engineReaderTap.pressed ? "#334155" : "#1e293b"
-                        Text { anchors.centerIn: parent; text: "Reader"; color: "#ffffff"; font.pixelSize: 14; font.bold: true }
-                        MouseArea { id: engineReaderTap; anchors.fill: parent; onClicked: root.chooseEngine("reader") }
-                    }
-                    Rectangle {
-                        width: parent.width
-                        height: 34
-                        radius: 6
-                        color: engineChromiumTap.pressed ? "#007a94" : "#00a6c7"
-                        Text {
-                            anchors.centerIn: parent
-                            width: parent.width - 12
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            text: (root.state && root.state.runtimeInstalled) ? "NetGlide" : "NetGlide (install)"
-                            color: "#0b1118"
-                            font.pixelSize: 14
-                            font.bold: true
-                        }
-                        MouseArea { id: engineChromiumTap; anchors.fill: parent; onClicked: root.chooseEngine("chromium") }
-                    }
-                }
-            }
-        }
     }
 
     Popup {

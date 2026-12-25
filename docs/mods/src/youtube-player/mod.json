@@ -8,7 +8,14 @@
   "homepage": "https://github.com/Djpd66/EngineX-OS",
   "license": "GPL-3.0-or-later",
   "qmlFiles": {
-    "SamplerVolumeLevel.qml": "Skins/Embedded/Views/ControlCenter/Tabs/ControlCenter/Entries/TransitionFxEnable.qml"
+    "Tile.qml": "EngineXMods/youtube-player/Tile.qml",
+    "SamplerVolumeLevel.qml": "EngineXMods/youtube-player/BrowserUI.qml"
   },
-  "script": "start.sh"
+  "script": "start.sh",
+  "controlCenterTiles": [
+    {
+      "file": "Tile.qml",
+      "order": 21
+    }
+  ]
 }
